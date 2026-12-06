@@ -176,7 +176,7 @@ interface Game {
   gemBag?: Item[];
   bagCap?: number;
   gemCap?: number;
-  actCampAt?: number; paused?: boolean;
+  actCampAt?: number; campPortalNew?: number; paused?: boolean;
   front?: number; snapPrev?: FloorSnap | null; snapCur?: FloorSnap | null;
   lootToast?: number; lootToastTxt?: string;
   bwLsReady?: number; bwImmUntil?: number; // Prismatic Bulwark Last Stand clock (petAbiT seconds; runtime only)
@@ -2402,7 +2402,7 @@ function portalsOverlap(a: PortalSpot, b: PortalSpot): boolean {
   for (const p of A) for (const q of B) if (p.x === q.x && p.y === q.y) return true;
   return false;
 }
-function placeKindPortal(g: Game, kind: "secret" | "goblin" | "vault", px: number, py: number, field: "portal" | "secret" | "gobPort", sup = false): boolean {
+function placeKindPortal(g: Game, kind: "secret" | "goblin" | "vault" | "camp", px: number, py: number, field: "portal" | "secret" | "gobPort", sup = false): boolean {
   const blocked = (x: number, y: number): boolean => {
     const trial: PortalSpot = { x, y, kind, w: PORTAL_W, h: PORTAL_H };
     for (const p of allPortals(g)) if (portalsOverlap(trial, p)) return true;
@@ -2451,7 +2451,7 @@ function portalReachable(g: Game, p: PortalSpot | null | undefined): boolean {
 }
 // Guaranteed cave-portal placement: near the anchor, then near the hero, then (last resort) a 1x1 portal on the
 // closest plain floor tile the hero can walk to. Every result is checked to be on floor and reachable.
-function placeCavePortal(g: Game, kind: "secret" | "goblin" | "vault", field: "portal" | "secret" | "gobPort", px: number, py: number, sup = false): boolean {
+function placeCavePortal(g: Game, kind: "secret" | "goblin" | "vault" | "camp", field: "portal" | "secret" | "gobPort", px: number, py: number, sup = false): boolean {
   const ok = (): boolean => {
     const p = field === "secret" ? g.secret : field === "gobPort" ? g.gobPort : g.portal;
     if (p && portalCells(p).length && portalCells(p).every((t) => g.map[t.y * MW + t.x] === 1) && portalReachable(g, p)) return true;
@@ -2661,6 +2661,20 @@ function enterSecretArena(g: Game): void {
   saveGame(g); g.notify();
 }
 function arenaBossesLive(g: Game): number { return g.en.filter((e: En) => e.hp > 0 && isBossFoe(e)).length; }
+// Secret arena: the exit portal is sealed only while a challenger lives. Once they are all dead (or the portal was lost on a
+// reload / sits in a wall) it is always re-placed on a reachable tile near the hero.
+function arenaExitSafetyNet(g: Game): boolean {
+  if (!g || g.mode !== "play" || g.area !== "arena" || !g.map || g.map.length !== MW * MH) return false;
+  if (arenaBossesLive(g) > 0) return false;
+  const p = g.portal;
+  if (p && portalCells(p).length && portalCells(p).every((t) => inb(t.x, t.y) && g.map[t.y * MW + t.x] !== 0) && portalReachable(g, p)) return false;
+  g.portal = null;
+  const ok = placeCavePortal(g, "secret", "portal", g.hero.x, g.hero.y);
+  if (!ok) { g.portal = p; return false; }
+  setBanner(g, "ARENA EXIT RESTORED", "The portal out is open again \u00b7 step through it", "#ff4060", 6, 2.6);
+  saveGame(g, true);
+  return true;
+}
 function exitSecretArena(g: Game): void {
   const raw = g.arena ?? "";
   const left: CaveState = { clr: arenaBossesLive(g) > 0 ? undefined : 1, dr: caveDrops(g) };
@@ -8856,6 +8870,9 @@ function toggleWallBreak(g: Game): void {
 function livingActBoss(g: Game): En | null {
   for (const e of g.en) {
     if (e.hp <= 0) continue;
+    // A "Lesser" split spawn copies its parent's `act` flag but is a minion, not a boss. Counting it made the last boss of a
+    // double/triple pack look like "more bosses remain" (no camp portal, act never marked cleared) once any copy had split.
+    if (e.child) continue;
     if (e.act) return e;
     if (isActFloor(g.depth) && e.cls === 2 && !e.hunt && !e.gob) return e;
   }
@@ -9652,6 +9669,28 @@ function findCampSpot(g: Game): { x: number; y: number } {
   }
   return best;
 }
+// ---- Camp portal guarantee (2026-12-06) ----
+// After ANY act-boss death a camp portal must exist on a floor tile the hero can walk to, and it is ALWAYS marked on the
+// minimap and by an edge arrow (even through unexplored fog). The portal is part of the floor snapshot (so a reload keeps it)
+// and every load / every half second this net re-places it near the hero if it is missing, inside a wall, or cut off.
+function campPortalGood(g: Game, p: PortalSpot | null | undefined = g.portal): boolean {
+  if (!p || portalKind(g) !== "camp" || p !== g.portal) return false;
+  const cells = portalCells(p);
+  if (!cells.length) return false;
+  for (const t of cells) if (!inb(t.x, t.y) || g.map[t.y * MW + t.x] === 0) return false;
+  return portalReachable(g, p);
+}
+// Places (or re-places) the camp portal: near the anchor, then near the hero, then a 1x1 on the closest reachable floor tile.
+function placeCampPortalSafe(g: Game, ax: number, ay: number): boolean {
+  const keep = g.portal;
+  const stash = keep && portalKind(g) !== "camp" ? keep : null; // never lose a cave portal that shares the primary slot
+  g.portal = null;
+  const ok = (inb(ax, ay) && g.map[ay * MW + ax] !== 0 && placeCavePortal(g, "camp", "portal", ax, ay))
+    || placeCavePortal(g, "camp", "portal", g.hero.x, g.hero.y);
+  if (!ok || !g.portal) { g.portal = keep; return false; }
+  if (stash) { if (!g.xps) g.xps = []; if (!g.xps.includes(stash)) g.xps.push(stash); }
+  return true;
+}
 function openCampPortal(g: Game): void {
   if (g.vault || g.area === "camp") return;
   if (!isActFloor(g.depth)) return;
@@ -9665,18 +9704,46 @@ function openCampPortal(g: Game): void {
   if (!needReturnStairs(g)) {
     for (let k = 0; k < MW * MH; k++) if (g.map[k] === 2) g.map[k] = 1;
   }
-  if (g.map[spot.y * MW + spot.x] === 0) return;
-  if (g.portal && portalKind(g) === "camp") {
+  if (campPortalGood(g)) {
     expandPortalOnLoad(g);
     return;
   }
-  placePortalNear(g, "camp", spot.x, spot.y);
-  if (!already) {
-    setBanner(g, "THE WAY TO CAMP IS OPEN", "Step through the portal to rest at your camp", "#ffb040", 8, 3.2);
-    msg(g, "A camp portal opens. The act boss is fallen \u2014 you may return to camp.", "#ffd080");
+  // Missing, inside a wall, off the map or cut off from the hero: (re)place it somewhere reachable. The old placement never
+  // checked that the portal could actually be walked to.
+  const had = !!g.portal && portalKind(g) === "camp";
+  if (!placeCampPortalSafe(g, spot.x, spot.y)) return;
+  if (g.portal && portalCells(g.portal).length && !portalCells(g.portal).some((t) => t.x === spot.x && t.y === spot.y)) {
+    if (g.map[spot.y * MW + spot.x] === 0 || !portalReachableFrom(g, spot)) g.campSpot = { x: g.portal.x, y: g.portal.y };
+  }
+  g.campPortalNew = (g.time || 0) + 12; // pulse the minimap marker hard for a few seconds
+  if (!already || had !== true) {
+    setBanner(g, "THE WAY TO CAMP IS OPEN", "Camp portal marked on your map \u00b7 step through to rest at camp", "#ffb040", 8, 3.2);
+    msg(g, "A camp portal opens. The act boss is fallen \u2014 you may return to camp. It is marked on your map.", "#ffd080");
   }
   saveGame(g);
 }
+function portalReachableFrom(g: Game, c: { x: number; y: number }): boolean {
+  if (!inb(c.x, c.y)) return false;
+  return reachFromHero(g)[c.y * MW + c.x] === 1;
+}
+// Safety net: an act floor whose boss is dead (or whose act is already cleared) always has a usable camp portal.
+let CAMP_NET_T = 0;
+function campPortalSafetyNet(g: Game): boolean {
+  if (!g || g.mode !== "play" || g.vault || g.arena || g.gobCave) return false;
+  if ((g.area ?? "dungeon") !== "dungeon" || !isActFloor(g.depth)) return false;
+  if (!g.map || g.map.length !== MW * MH || !g.en) return false;
+  const boss = livingActBoss(g);
+  if (boss && !actEverCleared(g)) return false; // boss still alive and never beaten: no portal yet, by design
+  if (campPortalGood(g)) return false;
+  const fixed = (() => { openCampPortal(g); return campPortalGood(g); })();
+  if (fixed) {
+    CAMP_NET_FIXES++;
+    if (!(g.banner && g.banner.txt === "THE WAY TO CAMP IS OPEN")) setBanner(g, "CAMP PORTAL RESTORED", "Marked on your map \u00b7 step through to rest at camp", "#ffb040", 8, 3.2);
+    saveGame(g, true);
+  }
+  return fixed;
+}
+let CAMP_NET_FIXES = 0;
 function migrateActFloor(g: Game): void {
   if (g.area === "camp" || g.vault) return;
   if (g.area !== "dungeon") g.area = "dungeon";
@@ -12841,6 +12908,7 @@ function decodeCode(code: string, prev: Game | null): Game | null {
     if (s.aal === 1 && g.artCave) g.artCave.al = 1;
     maybeFireArtCaveAlert(g);
     repairCampBossHybrid(g);
+    campPortalSafetyNet(g);
     expandFeaturesOnLoad(g);
     const packed = Array.isArray(s.stsh) ? s.stsh : [];
     const codeItems = packed.map((a: unknown) => unpackItem(a)).filter((it: Item | null): it is Item => !!it);
@@ -13113,6 +13181,7 @@ function loadGame(prev: Game | null, rawIn?: string | null): Game | null {
     if (g.area === "camp") { g.seen.fill(1); g.vis.fill(1); }
     migrateActFloor(g);
     repairCampBossHybrid(g);
+    campPortalSafetyNet(g);
     expandFeaturesOnLoad(g);
     if (fromBak && raw) { memSave = raw; lsSet(activeSaveKey(), raw); ssSet(activeSaveKey(), raw); idbPut(activeSaveKey(), raw); saveFlag = true; }
     migrateGameSockets(g);
@@ -13799,6 +13868,7 @@ function killLoot(g: Game, e: En): void {
     if (!more) {
       g.actCleared = Math.max(g.actCleared ?? 0, g.depth);
       openCampPortal(g);
+      campPortalSafetyNet(g); // belt and braces: the portal must be real, reachable and marked the moment the boss falls
     }
   } else {
     // Boss-lair farming rule: the lair counts as killed once no boss of this pack is left alive.
@@ -19681,6 +19751,21 @@ function mmBossSkull(ctx: CanvasRenderingContext2D, cx: number, cy: number, u: n
   for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) if (MM_SKULL[r][c] === "X") ctx.fillRect(x0 + c * u, y0 + r * u, u, u);
   ctx.restore();
 }
+// Camp portal marker: drawn on the minimap whether or not the tile was ever explored (fog does not hide it), a gold ring
+// with a bright swirl core. Fresh portals pulse harder for a few seconds.
+function mmCampPortal(ctx: CanvasRenderingContext2D, cx: number, cy: number, u: number, t: number, fresh: boolean): void {
+  const pulse = reducedFx() ? 0.5 : 0.5 + 0.5 * Math.sin(t * (fresh ? 9 : 5));
+  ctx.save();
+  ctx.globalAlpha = 0.28 + 0.4 * pulse; ctx.fillStyle = "#ffb040";
+  ctx.beginPath(); ctx.arc(cx, cy, (4.5 + (fresh ? 4 : 2.2) * pulse) * u, 0, 6.2832); ctx.fill();
+  ctx.globalAlpha = 1; ctx.lineWidth = Math.max(1, u); ctx.strokeStyle = "#000000";
+  ctx.beginPath(); ctx.arc(cx, cy, 3.4 * u, 0, 6.2832); ctx.stroke();
+  ctx.strokeStyle = pulse > 0.5 ? "#ffffff" : "#ffd070";
+  ctx.beginPath(); ctx.arc(cx, cy, 3 * u, 0, 6.2832); ctx.stroke();
+  ctx.fillStyle = pulse > 0.5 ? "#ffd070" : "#40e0ff";
+  ctx.beginPath(); ctx.arc(cx, cy, 1.5 * u, 0, 6.2832); ctx.fill();
+  ctx.restore();
+}
 function uHue(s: UShow, k: number): string { return s.golden ? (k % 2 < 1 ? "#ffe070" : "#fff6d0") : "hsl(" + Math.round((k * 57 + s.seed % 360) % 360) + ",100%,66%)"; }
 function uHueA(s: UShow, k: number, a: number): string { return s.golden ? "rgba(255,224,112," + a.toFixed(3) + ")" : "hsla(" + Math.round((k * 57 + s.seed % 360) % 360) + ",100%,66%," + a.toFixed(3) + ")"; }
 function uGlow(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, c: string, a: number): void {
@@ -24794,6 +24879,30 @@ function inspectRun(g: Game | null): Record<string, unknown> {
     canLeaveCamp: g.area === "camp" && portalKind(g) === "proceed",
   };
 }
+function bossPortalReport(g: Game | null): Record<string, unknown> {
+  if (!g) return { ok: false, error: "no game" };
+  const p = g.portal;
+  const cells = portalCells(p);
+  const reach = reachFromHero(g);
+  let seenAny = false;
+  for (const t of cells) if (g.seen[t.y * MW + t.x]) seenAny = true;
+  return {
+    ok: true, depth: g.depth, area: g.area ?? "dungeon", mw: MW, mh: MH,
+    actCleared: g.actCleared ?? 0, bossAlive: !!livingActBoss(g), bossN: g.en.filter((e: En) => e.hp > 0 && isBossFoe(e)).length,
+    hero: { x: g.hero.x, y: g.hero.y },
+    campSpot: g.campSpot ? { x: g.campSpot.x, y: g.campSpot.y, tile: g.map[g.campSpot.y * MW + g.campSpot.x] } : null,
+    portal: p ? { x: p.x, y: p.y, w: p.w ?? 1, h: p.h ?? 1, kind: portalKind(g) } : null,
+    portalInBounds: cells.length > 0 && cells.every((t) => inb(t.x, t.y)),
+    portalOnFloor: cells.length > 0 && cells.every((t) => inb(t.x, t.y) && g.map[t.y * MW + t.x] !== 0),
+    portalReachable: cells.length > 0 && cells.some((t) => inb(t.x, t.y) && reach[t.y * MW + t.x] === 1),
+    portalGood: campPortalGood(g),
+    portalExplored: seenAny,
+    markedOnMapUnexplored: !!p && portalKind(g) === "camp", // the minimap draws every camp portal, explored or not
+    bossesUnreachable: g.en.filter((e: En) => e.hp > 0 && isBossFoe(e) && reach[e.y * MW + e.x] !== 1).length,
+    canEnterCamp: canEnterCamp(g),
+    netFixes: CAMP_NET_FIXES,
+  };
+}
 let SAVE_TEST_G: Game | null = null;
 function withSaveTest<T>(fn: () => T): T {
   const prev = GIB_SKIP_SAVE;
@@ -24872,6 +24981,74 @@ try {
       enterCamp(g);
       SAVE_TEST_G = g;
       return inspectRun(g);
+    }),
+    // ---- 2026-12-06 boss-portal test hooks (test-only; same style as the hooks above) ----
+    bossRoom: (depth = 350, copies = 1, clearedBefore = true): Record<string, unknown> => withSaveTest(() => {
+      const g = newGame(null);
+      g.mode = "play"; g.area = "dungeon"; g.vault = null;
+      g.depth = Math.max(5, Math.floor(depth / 5) * 5); g.front = g.depth;
+      g.actCleared = clearedBefore ? g.depth - 5 : 0;
+      genFloor(g);
+      const b0 = g.en.find((e: En) => e.act && e.hp > 0);
+      if (b0 && copies > 1) {
+        b0.packId = b0.id;
+        const used = new Set<number>(); occUsed(g, used);
+        for (let i = 1; i < copies; i++) { const c = pickNearTile(g, used, b0.x, b0.y, 4); if (!c) continue; const cp = cloneBoss(g, b0, c[0], c[1]); cp.packId = b0.packId; g.en.push(cp); }
+        for (const e of g.en) if (e.packId === b0.packId) e.bN = copies;
+      }
+      SAVE_TEST_G = g;
+      return bossPortalReport(g);
+    }),
+    killBossReal: (mode = "kill"): Record<string, unknown> => withSaveTest(() => {
+      const g = SAVE_TEST_G; if (!g) return { ok: false, error: "no game" };
+      for (const b of g.en.filter((e: En) => e.hp > 0 && isBossFoe(e))) {
+        b.hp = 0;
+        if (mode === "kill") kill(g, b); // real death handler; "silent" = DoT/pet/afterimage path that skips it
+      }
+      g.en = g.en.filter((e: En) => e.hp > 0);
+      return bossPortalReport(g);
+    }),
+    killOneBoss: (): Record<string, unknown> => withSaveTest(() => {
+      const g = SAVE_TEST_G; if (!g) return { ok: false, error: "no game" };
+      const b = g.en.find((e: En) => e.hp > 0 && isBossFoe(e) && !e.child);
+      if (b) { b.hp = 0; kill(g, b); }
+      g.en = g.en.filter((e: En) => e.hp > 0);
+      if (g.pend.length) { g.en.push(...g.pend); g.pend = []; } // the real tick adds the split spawn
+      return { ...bossPortalReport(g), killed: !!b, children: g.en.filter((e: En) => e.hp > 0 && e.child && e.act).length };
+    }),
+    killChildren: (): Record<string, unknown> => withSaveTest(() => {
+      const g = SAVE_TEST_G; if (!g) return { ok: false, error: "no game" };
+      for (const c of g.en.filter((e: En) => e.hp > 0 && e.child)) { c.hp = 0; kill(g, c); }
+      g.en = g.en.filter((e: En) => e.hp > 0);
+      return bossPortalReport(g);
+    }),
+    tickSafety: (n = 1): Record<string, unknown> => withSaveTest(() => {
+      const g = SAVE_TEST_G; if (!g) return { ok: false, error: "no game" };
+      for (let i = 0; i < n; i++) campPortalSafetyNet(g);
+      return bossPortalReport(g);
+    }),
+    portalReport: (): Record<string, unknown> => bossPortalReport(SAVE_TEST_G),
+    liveKillBoss: (mode = "kill", hx = -1, hy = -1): Record<string, unknown> => {
+      const g = LIVE; if (!g) return { ok: false, error: "no live game" };
+      if (hx >= 0) { g.hero.x = g.hero.ax = hx; g.hero.y = g.hero.ay = hy; computeVis(g); }
+      for (const b of g.en.filter((e: En) => e.hp > 0 && isBossFoe(e))) { b.hp = 0; if (mode === "kill") kill(g, b); }
+      g.en = g.en.filter((e: En) => e.hp > 0);
+      return bossPortalReport(g);
+    },
+    liveReport: (): Record<string, unknown> => bossPortalReport(LIVE),
+
+    stage: (op: string, a = 0, b = 0): Record<string, unknown> => withSaveTest(() => {
+      const g = SAVE_TEST_G; if (!g) return { ok: false, error: "no game" };
+      if (op === "dropPortal") g.portal = null;
+      else if (op === "wallPortal") { if (g.portal) for (const t of portalCells(g.portal)) g.map[t.y * MW + t.x] = 0; }
+      else if (op === "movePortalOffMap") { if (g.portal) { g.portal = { x: 500, y: 500, kind: "camp", w: 2, h: 2 }; } }
+      else if (op === "heroTo") { g.hero.x = g.hero.ax = a; g.hero.y = g.hero.ay = b; }
+      else if (op === "dropCampSpot") g.campSpot = undefined;
+      else if (op === "wallCampSpot") { if (g.campSpot) g.map[g.campSpot.y * MW + g.campSpot.x] = 0; }
+      else if (op === "clearBosses") g.en = g.en.filter((e: En) => !isBossFoe(e));
+      else if (op === "setCleared") g.actCleared = a;
+      else if (op === "forceSplit") { for (const e of g.en) if (isBossFoe(e) && !e.tr.includes("split")) e.tr.push("split"); }
+      return bossPortalReport(g);
     }),
     makeHybrid: (): Record<string, unknown> => withSaveTest(() => {
       const g = newGame(null);
@@ -28630,6 +28807,7 @@ export default function App() {
       mrTick(g, paused ? 0 : dt);
       if (g.mode === "play" && !paused) { g.saveT += dt; if (g.saveT >= 60) saveGame(g); }
       if (g.mode === "play" && !paused) { gobTick(g, dt); g.rt = true; rtUpdate(g, dt); portalFxTick(g, dt); }
+      if (g.mode === "play" && !paused) { CAMP_NET_T += dt; if (CAMP_NET_T >= 0.5) { CAMP_NET_T = 0; campPortalSafetyNet(g); arenaExitSafetyNet(g); } }
       if (g.portal && portalVis(g, g.vis) && Math.random() < 0.3) {
         const pc = portalCenterPx(g.portal);
         burst(g, pc.x + (Math.random() - 0.5) * pc.rw, pc.y + (Math.random() - 0.5) * 8, 1, [portalHue(g), "#ffffff"], 18, -50);
@@ -29111,6 +29289,13 @@ export default function App() {
           const pc = Math.floor(t * 3) % 2 ? portalHueFor(g, po) : "#ffffff";
           for (const pt of portalCells(po)) if (g.seen[pt.y * MW + pt.x]) dot(pt.x, pt.y, pc, ds + 1);
         }
+        // camp portal (after an act boss falls): ALWAYS marked on the map, explored or not
+        if (g.portal && g.area !== "camp" && !g.vault && portalKind(g) === "camp") {
+          const cp = portalCenterPx(g.portal), u = big ? 2 : 1;
+          const fx = (cp.x / TS), fy = (cp.y / TS);
+          mmCampPortal(ctx, mx0 + fx * ms2, my0 + fy * ms2, u, t, (g.campPortalNew ?? 0) > g.time);
+          if (big) text("CAMP", Math.max(mx0 + 14, Math.min(mx0 + mw - 14, mx0 + fx * ms2)), Math.max(my0 + 8, my0 + fy * ms2 - 11), "#ffd070", "center", 6);
+        }
         if (g.stashAt && g.seen[g.stashAt.y * MW + g.stashAt.x]) dot(g.stashAt.x, g.stashAt.y, GOLD, ds);
         if (g.restAt && g.seen[g.restAt.y * MW + g.restAt.x]) dot(g.restAt.x, g.restAt.y, "#80ff80", ds);
         if (g.fireAt && g.seen[g.fireAt.y * MW + g.fireAt.x]) dot(g.fireAt.x, g.fireAt.y, "#ff8020", ds);
@@ -29124,7 +29309,7 @@ export default function App() {
         // through unexplored fog; only the marker is drawn, no fog is revealed. Gone the moment the boss dies.
         if (isActFloor(g.depth) && g.area !== "camp" && !g.vault) for (const e of g.en) if (e.act && e.cls === 2 && e.hp > 0) { const u = big ? 2 : 1, pad = 3.5 * u; mmBossSkull(ctx, Math.max(mx0 + pad, Math.min(mx0 + mw - pad, mx0 + (e.x + 0.5) * ms2)), Math.max(my0 + pad, Math.min(my0 + mh - pad, my0 + (e.y + 0.5) * ms2)), u, t); }
         dot(h.x, h.y, Math.floor(t * 4) % 2 ? "#ffffff" : "#ff60ff", ds + 1);
-        if (big) text("Tap to close \u00b7 cyan stairs \u00b7 green trader \u00b7 gold chest \u00b7 violet portal", VW / 2, my0 + mh + 7, "#c8c0ff", "center", 6);
+        if (big) text("Tap to close \u00b7 cyan stairs \u00b7 green trader \u00b7 gold chest \u00b7 violet portal \u00b7 gold ring = camp", VW / 2, my0 + mh + 7, "#c8c0ff", "center", 6);
         if (big) text("purple ring = boss / Hunter \u00b7 red skull = act boss", VW / 2, my0 + mh + 15, "#d8a0ff", "center", 6);
         if (!big && stairsL.length) {
           let bs: number[] | null = null, bd = 1e9;
@@ -29135,6 +29320,29 @@ export default function App() {
             ctx.globalAlpha = 0.55 + 0.3 * Math.sin(t * 5); ctx.fillStyle = "#40ffff"; ctx.beginPath();
             ctx.moveTo(ax + Math.cos(an) * 7, ay + Math.sin(an) * 7); ctx.lineTo(ax + Math.cos(an + 2.5) * 5, ay + Math.sin(an + 2.5) * 5); ctx.lineTo(ax + Math.cos(an - 2.5) * 5, ay + Math.sin(an - 2.5) * 5); ctx.fill();
             ctx.globalAlpha = 1;
+          }
+        }
+        // guide arrow to the camp portal whenever it is off screen, with its distance (works through fog)
+        if (g.portal && g.area !== "camp" && !g.vault && portalKind(g) === "camp") {
+          const cp = portalCenterPx(g.portal);
+          const ddx = cp.x / TS - (h.ax * TS + 12) / TS, ddy = cp.y / TS - (h.ay * TS + 12) / TS;
+          const halfX = VW / TS / 2 - 1.2, halfY = VIEWH / TS / 2 - 1.2;
+          if (Math.abs(ddx) > halfX || Math.abs(ddy) > halfY) {
+            const an = Math.atan2(ddy, ddx);
+            // inset rectangle: keeps the arrow clear of the lock / pick buttons on the left and the minimap on the right
+            const sc = Math.min(Math.abs(Math.cos(an)) > 1e-3 ? (VW / 2 - 50) / Math.abs(Math.cos(an)) : 1e9, Math.abs(Math.sin(an)) > 1e-3 ? (VIEWH / 2 - 18) / Math.abs(Math.sin(an)) : 1e9);
+            const ax = VW / 2 + Math.cos(an) * sc;
+            let ay = HUD + VIEWH / 2 + Math.sin(an) * sc;
+            if (ax > VW - 96 && ay < HUD + 80) ay = HUD + 80;
+            ctx.save();
+            ctx.globalAlpha = 0.75 + 0.25 * Math.sin(t * 6);
+            ctx.fillStyle = "#000000"; ctx.beginPath();
+            ctx.moveTo(ax + Math.cos(an) * 11, ay + Math.sin(an) * 11); ctx.lineTo(ax + Math.cos(an + 2.45) * 9, ay + Math.sin(an + 2.45) * 9); ctx.lineTo(ax + Math.cos(an - 2.45) * 9, ay + Math.sin(an - 2.45) * 9); ctx.fill();
+            ctx.fillStyle = "#ffb040"; ctx.beginPath();
+            ctx.moveTo(ax + Math.cos(an) * 9, ay + Math.sin(an) * 9); ctx.lineTo(ax + Math.cos(an + 2.45) * 7, ay + Math.sin(an + 2.45) * 7); ctx.lineTo(ax + Math.cos(an - 2.45) * 7, ay + Math.sin(an - 2.45) * 7); ctx.fill();
+            ctx.restore();
+            const dist = Math.round(Math.abs(ddx) + Math.abs(ddy));
+            text("CAMP " + dist, Math.max(30, Math.min(VW - 30, ax - Math.cos(an) * 17)), Math.max(HUD + 8, Math.min(HUD + VIEWH - 8, ay - Math.sin(an) * 16)), "#ffd070", "center", 6);
           }
         }
       }
