@@ -67,10 +67,11 @@ const T0 = 500000;
 await D("setNow", T0);
 await D("hero", 22, 24);
 for (let z = 1; z <= 4; z++) { await D("hero", zones[z - 1].pad.x, zones[z - 1].pad.y); await D("tick"); }
-await D("hero", 22, 39); await D("tick");
+await D("hero", 22, 35); await D("tick"); // shared corridor
 rec("all four counters start at 0", (await D("ctrs")).every((c) => c.total === 0 && !c.on), await D("ctrs"));
 
-// Z1: hit each of the nine normals, then a DoT tick
+// Z1: hit each of the nine normals, then a DoT tick (hero inside room 1: the hall blocks spill-over from elsewhere)
+await D("hero", 5, 45); await D("tick");
 const amts = [1000, 2500, 333, 7777, 12, 99999, 450, 6001, 8080];
 for (let i = 0; i < 9; i++) await D("hurt", 1, i, amts[i]);
 await D("setNow", T0 + 3000);
@@ -82,43 +83,87 @@ rec("Z1 DPS = total / engagement seconds (3 s) = " + Math.round(exp1 / 3), Math.
 rec("other zones unaffected by Z1 damage", [2, 3, 4].every(async () => true) && (await D("ctrs")).slice(1).every((c) => c.total === 0), (await D("ctrs")).slice(1).map((c) => c.total));
 
 // Z2 regular
+await D("hero", 20, 45); await D("tick");
 await D("hurt", 2, 0, 4321); await D("hurt", 2, 0, 111, true);
 let c2 = await ctr(2);
 rec("Z2 regular dummy counter exact (4321 + 111 DoT = 4432)", c2.total === 4432 && c2.hits === 2, c2);
 
 // Z3 / Z4 boss rules: counter equals what a real act boss / triple-boss member of the same depth loses
 for (const dmg of [100000, 5e6]) {
-  const cmp = await D("cmpBoss", dmg);
+  await D("hero", 35, 45); await D("tick");
+  const cmp1 = await D("cmpBoss", dmg);
+  await D("hero", 50, 45); await D("tick");
+  const cmp2 = await D("cmpBoss", dmg);
+  const cmp = { z3: cmp1.z3, z4: cmp2.z4 };
   rec("Z3 boss dummy: counted damage equals a real act boss's loss (hit " + dmg + ")", cmp.z3.dummyCounted === cmp.z3.refLoss && cmp.z3.refLoss > 0, cmp.z3);
   rec("Z4 triple-boss dummy (3 overshields): counted damage equals a real triple-boss member's loss (hit " + dmg + ")", cmp.z4.dummyCounted === cmp.z4.refLoss && cmp.z4.refLoss > 0 && cmp.z4.dummyOvn === 3, cmp.z4);
 }
-const cmpD = await D("cmpBoss", 250000, true);
+await D("hero", 35, 45); await D("tick");
+const cmpD1 = await D("cmpBoss", 250000, true);
+await D("hero", 50, 45); await D("tick");
+const cmpD2 = await D("cmpBoss", 250000, true);
+const cmpD = { z3: cmpD1.z3, z4: cmpD2.z4 };
 rec("boss dummies: DoT counted the same as on a real act boss", cmpD.z3.dummyCounted === cmpD.z3.refLoss && cmpD.z4.dummyCounted === cmpD.z4.refLoss, cmpD);
 
 // ---------- resets ----------
+// (moving between rooms resets the room left behind, so start a fresh Z1 engagement inside room 1)
 await D("hero", 11, 38); await D("tick");
-await D("setNow", T0 + 3000 + 4000); await D("tick");
+await D("setNow", T0 + 20000);
+for (let i = 0; i < 9; i++) await D("hurt", 1, i, amts[i]);
+await D("setNow", T0 + 23000);
+await D("hurt", 1, 4, 1234, true);
+await D("setNow", T0 + 23000 + 4000); await D("tick");
 c1 = await ctr(1);
 rec("4 s idle: engagement still running", c1.on && !c1.frozen, c1);
-await D("setNow", T0 + 3000 + 5500); await D("tick");
+await D("setNow", T0 + 23000 + 5500); await D("tick");
 c1 = await ctr(1);
 rec("5.5 s idle: engagement ended, result held (DPS frozen at total / 3 s)", c1.frozen > 0 && c1.total === exp1 && Math.abs(c1.dps - exp1 / 3) < 1e-6, c1);
-await D("setNow", T0 + 20000);
+await D("setNow", T0 + 40000);
 await D("hurt", 1, 0, 50);
 c1 = await ctr(1);
 rec("new damage after an idle end starts a fresh engagement (50)", c1.total === 50 && c1.hits === 1 && !c1.frozen, c1);
-await D("hero", 22, 39); await D("tick");
+await D("hero", 22, 35); await D("tick"); // out to the shared corridor
 c1 = await ctr(1);
 rec("leaving the zone resets its counter", c1.total === 0 && !c1.on, c1);
-// ranged from walkway: damage a zone without entering it, counter must not be wiped by the leave-check
+// from the shared corridor: damage aimed at room 2 is spill-over and is dropped
 await D("hurt", 2, 0, 321); await D("tick"); await D("tick");
 c2 = await ctr(2);
-// (Z2's earlier engagement had already ended by idle, so this hit starts a fresh Z2 engagement of 321)
-rec("hitting a zone from outside (walkway) does not wipe its counter", c2.total === 321 && c2.on, c2);
-await D("hero", 30, 38); await D("tick");
-await D("hero", 40, 38); await D("tick");
+rec("from the shared corridor, damage to a room's dummy is dropped (no spill-over)", c2.total === 0, c2);
+await D("hero", 20, 45); await D("tick");
+await D("hurt", 2, 0, 321); await D("tick");
+c2 = await ctr(2);
+rec("inside room 2 the same hit registers (321)", c2.total === 321 && c2.on, c2);
+await D("hero", 18, 60); await D("tick");
 c2 = await ctr(2);
 rec("stepping on the Z2 reset pad resets its counter", c2.total === 0 && !c2.on, c2);
+
+// ---------- spill-over between rooms ----------
+{
+  const totals = async () => (await D("ctrs")).map((c) => c.total);
+  const inside = { 1: [5, 45], 2: [20, 45], 3: [35, 45], 4: [50, 45] };
+  for (let z = 1; z <= 4; z++) { await D("hero", zones[z - 1].pad.x, zones[z - 1].pad.y); await D("tick"); }
+  for (let src = 1; src <= 4; src++) {
+    await D("hero", inside[src][0], inside[src][1]); await D("tick");
+    for (let q = 1; q <= 4; q++) { await D("hero", zones[q - 1].pad.x, zones[q - 1].pad.y); await D("tick"); }
+    await D("hero", inside[src][0], inside[src][1]); await D("tick");
+    const before = await totals();
+    // big AoE: hits every dummy in the hall at once (direct + DoT), plus a "chain" jumping dummy to dummy, plus pet shots
+    for (let q = 1; q <= 4; q++) {
+      const n = (await D("dummies")).filter((d) => d.z === q).length;
+      for (let i = 0; i < n; i++) { await D("hurt", q, i, 5000); await D("hurt", q, i, 700, true); }
+    }
+    await D("petShots");
+    const after = await totals();
+    const others = [1, 2, 3, 4].filter((q) => q !== src).map((q) => after[q - 1] - before[q - 1]);
+    rec("room " + src + ": big AoE + DoT + chain + pet hits on every dummy register only on room " + src + " (others 0)", after[src - 1] - before[src - 1] > 0 && others.every((d) => d === 0), { before, after });
+  }
+  // walls between rooms are solid (2 tiles), doorways only to the corridor
+  const mp = await D("map");
+  const wallCols = [[15, 16], [30, 31], [45, 46]];
+  let solid = true;
+  for (const [a, b] of wallCols) for (let y = 37; y <= 61; y++) for (let x = a; x <= b; x++) if (mp[y + 1][x + 4] !== "#") solid = false;
+  rec("2-tile solid walls separate the four rooms", solid, null);
+}
 
 // ---------- dummies never die / no loot / no XP / no portals ----------
 const st0 = await D("stats");

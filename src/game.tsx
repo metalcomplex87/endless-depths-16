@@ -5233,6 +5233,7 @@ function withOverkillR<T>(r: number | null, fn: () => T): T {
 }
 function applyHpDmg(e: En, dmg: number, g?: Game | null, src?: DmgSrc | null): void {
   const gg = g ?? LIVE;
+  if (e.dmy && dpsSpillBlocked(gg, e)) return; // DPS hall: no spill-over between rooms
   const o6 = !!gg && dmg > 0 && e.hp > 0 && o6On(gg, e), para = !!(src && src.p); // O6: damage-over-time and effect damage obey the same cap/phases
   if (o6 && gg) {
     o6Apply(gg, e);
@@ -5699,14 +5700,34 @@ function mvCanRoll(k: Kind): boolean { return k !== "gem"; }
 function mvFixItem(it: Item): void {
   const old = it.mvv !== MVV;
   it.mvv = MVV;
-  if (it.bonus.mv === undefined) return;
+  if (it.bonus.mv === undefined) { petPrisMvFloor(it); return; }
   if (!mvCanRoll(it.kind)) { delete it.bonus.mv; return; }
   let v = Math.max(0, Math.round(Number(it.bonus.mv) || 0));
   if (old && v > 0 && v < MV_ITEM_MAX && v === mvOldClampMax(it.ilvl, it.rar)) { v = MV_ITEM_MAX; MV_RESTORED.n++; }
   it.bonus.mv = Math.min(MV_ITEM_MAX, v);
   if (!it.bonus.mv) delete it.bonus.mv;
+  petPrisMvFloor(it);
 }
 const MV_RESTORED = { n: 0 };
+// 2026-12-07 Prismatic pets: a Prismatic pet that grants Movement Speed (rolled bonus, or the Gale Stride
+// ability) always gives more than any lower-rarity pet could ever roll. Lower rarities top out at the Relic ceiling
+// (mvItemMax at item level 1000+ = 91), so the Prismatic pet's own Movement Speed is raised to 92 if it is lower.
+// Applied on creation and on every load (retroactive to owned pets); pets without any Movement Speed are left alone.
+const PET_PRIS_MV_MIN = 92;
+function petMvAbility(it: Item): number {
+  if (it.kind !== "pet" || it.rar < 7) return 0;
+  const mul = petAbiMul(it);
+  let v = 0;
+  if (it.pab === 9) v += 20 * mul;
+  return v;
+}
+function petPrisMvFloor(it: Item): void {
+  if (it.kind !== "pet" || it.rar < 7) return;
+  const rolled = it.bonus.mv ?? 0;
+  if (!(rolled > 0) && !(petMvAbility(it) > 0)) return;
+  const need = Math.ceil(PET_PRIS_MV_MIN - petMvAbility(it));
+  if (rolled < need) it.bonus.mv = Math.min(MV_ITEM_MAX, need);
+}
 let MVMUL = 1; // 1 + total move speed / 100: walk animation, hold-to-walk repeat and key repeat all speed up by this
 function mvRoll(ilvl: number, rar: number, isSet: boolean = false): number {
   // 15% of the item's max is the floor; the rest is u^3 (median roll ~ 26% of max, top 5% of max in ~1.7% of rolls)
@@ -6059,7 +6080,11 @@ function efFloorEnd(g: Game): void { const p = efP(g, 90); if (p > 0 && R() < ef
 let PET_CH = 0.05; // share of random (non-chosen-kind) drops that are pets (briefly 0.10, reverted 2026-11-17)
 const PET_RANGE = 6;
 // each shot = this share of your Attack (before armor); tuned so a pet adds ~10-25% of your damage by rarity
-const PSH = [0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.23, 0.28]; // share of your own damage per turn
+const PSH = [0.1, 0.12, 0.14, 0.16, 0.18, 0.2, 0.23, 0.28]; // share of your own damage per turn (Normal..Relic)
+// 2026-12-07 Prismatic pets: mirror the prismatic-weapon rarity curve (RM: Relic 14 -> Prismatic 60, x4.286), so a Prismatic
+// pet's shot share = Relic share x 60/14 (~0.986 instead of 0.28). Prismatic stars multiply on top (prisStarMul).
+const PET_PRIS_GAP = RM[7] / RM[6];
+const petShotShare = (rar: number): number => { const r = Math.max(0, Math.min(7, rar)); return r >= 7 ? PSH[6] * PET_PRIS_GAP : PSH[r]; };
 const PARCH = ["Slime", "Bird", "Cat", "Hound", "Bat", "Bug", "Serpent", "Golem", "Spirit", "Drake"];
 const PETN = [
   "Gel Cub", "Ooze Pup", "Magma Slime", "Frost Jelly", "Toxic Blob", "Star Gel", "Mimic Drop", "Crystal Ooze", "Shadow Goo", "Royal Slime",
@@ -6088,12 +6113,13 @@ function makePet(ilvl: number, rar: number, depth?: number): Item {
   if (st) it.st = st;
   if (rar >= 7) { it.pab = petAbiRoll(it); it.prt = petRareRoll(it); it.ult = ri(ULTS.length); }
   if (R() < MVCH[Math.max(0, Math.min(7, rar))]) it.bonus.mv = mvRoll(ilvl, rar); // pets can roll run speed too (2026-11-18 v2)
+  petPrisMvFloor(it);
   rollWW(it, true);
   return it;
 }
 const petPower = (lvl: number, it: Item): number => {
   const stars = it.st ? it.st.length : 0;
-  return PSH[Math.max(0, Math.min(7, it.rar))] * Math.min(1, (it.ilvl + 4) / (lvl + 4)) * (1 + 0.12 * stars) * prisStarMul(it);
+  return petShotShare(it.rar) * Math.min(1, (it.ilvl + 4) / (lvl + 4)) * (1 + 0.12 * stars) * prisStarMul(it);
 };
 const PET_ABI_N = [
   "Guardian Aegis", "Prismatic Storm", "Soul Harvest", "Phoenix Bond", "Mirror Twin", "Fortune's Eye",
@@ -6599,7 +6625,7 @@ function petTurn(g: Game, st: Stats): void {
   if (!it || it.kind !== "pet" || it.pt === undefined) return;
   const h = g.hero;
   let best: En | null = null, bd = 99;
-  for (const e of g.en) { if (e.hp <= 0 || !g.vis[e.y * MW + e.x]) continue; const d = Math.abs(e.x - h.x) + Math.abs(e.y - h.y); if (d <= PET_RANGE && d < bd && los(g, h.x, h.y, e.x, e.y)) { bd = d; best = e; } }
+  for (const e of g.en) { if (e.hp <= 0 || !g.vis[e.y * MW + e.x]) continue; if (e.dmy && dpsSpillBlocked(g, e)) continue; const d = Math.abs(e.x - h.x) + Math.abs(e.y - h.y); if (d <= PET_RANGE && d < bd && los(g, h.x, h.y, e.x, e.y)) { bd = d; best = e; } }
   // the pet deals a rarity share of what you have been dealing per turn (moving average of your real damage, incl. crits/spells/effects)
   let dealt = 0;
   if (g.pSnap) for (const s of g.pSnap) dealt += s[0].dmy ? Math.max(0, (DPS_DEALT.get(s[0]) ?? 0) - s[1]) : Math.max(0, s[1] - Math.max(0, s[0].hp));
@@ -7910,7 +7936,7 @@ const BIOMES: BiomeDef[] = [
     paint: bioPaint("chalk", "chalk", "rgba(255,255,255,0.2)", "rgba(208,208,208,0.25)", "rgba(255,255,255,0.12)"),
     hook: {
       frame: (g, b, dt, calm) => { if (BIO_RT.fl > 0) BIO_RT.fl = Math.max(0, BIO_RT.fl - dt); bioCycle(dt, 25, 5, 0.01, calm, true, () => {
-        let n = 0; for (const e of g.en) { if (!bioOrd(e) || !g.vis[e.y * MW + e.x]) continue; const d = Math.min(e.hp - 1, Math.floor(e.hp * 0.1)); if (d > 0) { e.hp -= d; n++; } }
+        let n = 0; for (const e of g.en) { if (!bioOrd(e) || e.dmy || !g.vis[e.y * MW + e.x]) continue; const d = Math.min(e.hp - 1, Math.floor(e.hp * 0.1)); if (d > 0) { e.hp -= d; n++; } }
         BIO_RT.fl = 0.6; g.sfx("sparkle"); if (n) floatTxt(g, g.hero.x, g.hero.y - 1, "ERASED x" + n, "#ffffff");
       }); },
       over: (ctx, g, b, cx, cy, t, calm) => { bioTicker(ctx, "ERASE", "#ffffff", calm); if (BIO_RT.ph === 1 && !calm) { ctx.globalAlpha = 0.06 + 0.05 * Math.sin(t * 6); ctx.fillStyle = "#ffffff"; ctx.fillRect(0, HUD, VW, VIEWH); } if (BIO_RT.fl > 0) { ctx.globalAlpha = BIO_RT.fl * 0.5; ctx.fillStyle = "#ffffff"; ctx.fillRect(0, HUD, VW, VIEWH); } ctx.globalAlpha = 1; },
@@ -10772,25 +10798,42 @@ function mineBtnEl() { return <span />; }
 interface DpsRect { x0: number; y0: number; x1: number; y1: number }
 interface DpsZone { id: number; name: string; r: DpsRect; pad: { x: number; y: number }; col: string }
 interface DpsCtr { total: number; hits: number; t0: number; t1: number; frozen: number; on: boolean; padWas: boolean }
+// 2026-12-07 expansion: the camp map grows to 64x64 for the DPS hall. The plaza keeps its coordinates; the hall is rebuilt
+// south of it as four isolated rooms (13x24 each) in a row, opening north into a shared horizontal corridor (y 35..36) that
+// the existing "DPS TEST" doorway (x 21..22) feeds. Rooms are separated by 2-tile solid walls, so nothing crosses between them.
+const DPS_CAMP_MAP = 64;
 const DPS_ZONES: DpsZone[] = [
-  { id: 1, name: "1 \u00b7 9 NORMALS", r: { x0: 3, y0: 34, x1: 20, y1: 38 }, pad: { x: 4, y: 38 }, col: "#80ffb0" },
-  { id: 2, name: "2 \u00b7 REGULAR", r: { x0: 24, y0: 34, x1: 41, y1: 38 }, pad: { x: 40, y: 38 }, col: "#80d0ff" },
-  { id: 3, name: "3 \u00b7 BOSS", r: { x0: 3, y0: 40, x1: 20, y1: 42 }, pad: { x: 4, y: 40 }, col: "#ffb060" },
-  { id: 4, name: "4 \u00b7 TRIPLE BOSS", r: { x0: 24, y0: 40, x1: 41, y1: 42 }, pad: { x: 40, y: 40 }, col: "#ff70d0" },
+  { id: 1, name: "1 \u00b7 9 NORMALS", r: { x0: 2, y0: 38, x1: 14, y1: 61 }, pad: { x: 3, y: 60 }, col: "#80ffb0" },
+  { id: 2, name: "2 \u00b7 REGULAR", r: { x0: 17, y0: 38, x1: 29, y1: 61 }, pad: { x: 18, y: 60 }, col: "#80d0ff" },
+  { id: 3, name: "3 \u00b7 BOSS", r: { x0: 32, y0: 38, x1: 44, y1: 61 }, pad: { x: 33, y: 60 }, col: "#ffb060" },
+  { id: 4, name: "4 \u00b7 TRIPLE BOSS", r: { x0: 47, y0: 38, x1: 59, y1: 61 }, pad: { x: 48, y: 60 }, col: "#ff70d0" },
 ];
-const DPS_HALL: DpsRect = { x0: 3, y0: 34, x1: 41, y1: 42 };
-const DPS_DOOR = { x0: 21, x1: 22, y0: 31, y1: 33 };
+const DPS_ROOM_DOORS: [number, number][] = [[7, 8], [22, 23], [37, 38], [52, 53]]; // x ranges of each room's doorway in the wall row y 37
+const DPS_CORR: DpsRect = { x0: 2, y0: 35, x1: 61, y1: 36 };
+const DPS_HALL: DpsRect = { x0: 1, y0: 34, x1: 62, y1: 62 }; // whole hall incl. outer walls (minimap label)
+const DPS_DOOR = { x0: 21, x1: 22, y0: 31, y1: 34 };
 const DPS_IDLE_SEC = 5;             // no damage for this long: the engagement ends (its result stays on the sign until you leave / reset)
-const DPS_NINE: [number, number][] = [[10, 35], [11, 35], [12, 35], [10, 36], [11, 36], [12, 36], [10, 37], [11, 37], [12, 37]];
-const DPS_ONE: [number, number][] = [[32, 36]];
-const DPS_BOSS: [number, number][] = [[11, 41]];
-const DPS_TRIPLE: [number, number][] = [[28, 41], [32, 41], [36, 41]];
+const DPS_NINE: [number, number][] = [[7, 48], [8, 48], [9, 48], [7, 49], [8, 49], [9, 49], [7, 50], [8, 50], [9, 50]];
+const DPS_ONE: [number, number][] = [[23, 49]];
+const DPS_BOSS: [number, number][] = [[38, 50]];
+const DPS_TRIPLE: [number, number][] = [[50, 50], [53, 50], [56, 50]];
 let DPS_HERO_ZONE = 0; // zone the hero was in on the previous tick
 const DPS_CTRS: DpsCtr[] = [0, 1, 2, 3].map(() => ({ total: 0, hits: 0, t0: 0, t1: 0, frozen: 0, on: false, padWas: false }));
 let DPS_TEST_NOW: number | null = null; // test hook only
 function dpsNow(): number { return DPS_TEST_NOW != null ? DPS_TEST_NOW : (typeof performance !== "undefined" ? performance.now() : Date.now()); }
 function dpsIn(r: DpsRect, x: number, y: number): boolean { return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; }
-function dpsZoneAt(x: number, y: number): number { for (const z of DPS_ZONES) if (dpsIn(z.r, x, y)) return z.id; return 0; }
+function dpsZoneAt(x: number, y: number): number {
+  for (const z of DPS_ZONES) if (dpsIn(z.r, x, y)) return z.id;
+  if (y === 37) for (let i = 0; i < DPS_ROOM_DOORS.length; i++) if (x >= DPS_ROOM_DOORS[i][0] && x <= DPS_ROOM_DOORS[i][1]) return i + 1; // doorway counts as its room
+  return 0;
+}
+// Spill-over guard: in the camp DPS hall a dummy only takes damage while the hero is inside that dummy's own room.
+// Damage from the shared corridor or another room (AoE, chains, pets, projectiles, DoT ticks) is dropped entirely.
+function dpsSpillBlocked(g: Game | null, e: En): boolean {
+  const z = dpsDummyZone(e);
+  if (!z || !g || g.area !== "camp") return false;
+  return dpsZoneAt(g.hero.x, g.hero.y) !== z;
+}
 function dpsDummyZone(e: En): number { return e.dmy && e.dmy >= 1 && e.dmy <= 4 ? e.dmy : 0; }
 function dpsCtrReset(z: number): void { const c = DPS_CTRS[z - 1]; if (!c) return; c.total = 0; c.hits = 0; c.t0 = 0; c.t1 = 0; c.frozen = 0; c.on = false; }
 // damage that landed on a dummy (after defense, boss modifiers, resistances and caps; shield / overshield absorption included)
@@ -10815,10 +10858,15 @@ function dpsDps(c: DpsCtr, now: number): number {
   return c.total / Math.max(1, (end - c.t0) / 1000);
 }
 function dpsBuildHall(g: Game): void {
-  if (g.area !== "camp" || !g.map || g.map.length !== MW * MH) return;
-  const set = (x: number, y: number): void => { if (x >= 1 && y >= 1 && x <= MW - 2 && y <= MH - 2) g.map[y * MW + x] = 1; };
-  for (let y = DPS_HALL.y0; y <= DPS_HALL.y1; y++) for (let x = DPS_HALL.x0; x <= DPS_HALL.x1; x++) set(x, y);
-  for (let y = DPS_DOOR.y0; y <= DPS_DOOR.y1; y++) for (let x = DPS_DOOR.x0; x <= DPS_DOOR.x1; x++) set(x, y);
+  if (g.area !== "camp" || !g.map || g.map.length !== MW * MH || MW < DPS_CAMP_MAP) return;
+  const floor = (x: number, y: number): void => { if (x >= 1 && y >= 1 && x <= MW - 2 && y <= MH - 2) g.map[y * MW + x] = 1; };
+  const wall = (x: number, y: number): void => { if (x >= 1 && y >= 1 && x <= MW - 2 && y <= MH - 2) g.map[y * MW + x] = 0; };
+  // reset the whole hall footprint to solid wall, then carve the corridor, the entrance link and the four rooms
+  for (let y = DPS_HALL.y0; y <= DPS_HALL.y1; y++) for (let x = DPS_HALL.x0; x <= DPS_HALL.x1; x++) wall(x, y);
+  for (let y = DPS_DOOR.y0; y <= DPS_DOOR.y1; y++) for (let x = DPS_DOOR.x0; x <= DPS_DOOR.x1; x++) floor(x, y);
+  for (let y = DPS_CORR.y0; y <= DPS_CORR.y1; y++) for (let x = DPS_CORR.x0; x <= DPS_CORR.x1; x++) floor(x, y);
+  for (const z of DPS_ZONES) for (let y = z.r.y0; y <= z.r.y1; y++) for (let x = z.r.x0; x <= z.r.x1; x++) floor(x, y);
+  for (const [a, b] of DPS_ROOM_DOORS) for (let x = a; x <= b; x++) floor(x, 37);
   dpsSpawnDummies(g);
 }
 function dpsMkDummy(g: Game, x: number, y: number, z: number, boss: boolean, tmpl?: En | null): En {
@@ -10850,7 +10898,7 @@ function dpsTick(g: Game, dt: number): void {
     if (e.dhx !== undefined && e.dhy !== undefined && (e.x !== e.dhx || e.y !== e.dhy)) { e.x = e.dhx; e.y = e.dhy; e.ax = e.dhx; e.ay = e.dhy; }
   }
   if (n < DPS_NINE.length + DPS_ONE.length + DPS_BOSS.length + DPS_TRIPLE.length) { dpsBuildHall(g); }
-  else if (g.map[DPS_HALL.y0 * MW + DPS_HALL.x0] === 0) dpsBuildHall(g);
+  else if (MW < DPS_CAMP_MAP || g.map[DPS_CORR.y0 * MW + DPS_CORR.x0] === 0 || DPS_ZONES.some((z) => g.map[z.r.y0 * MW + z.r.x0] === 0)) dpsBuildHall(g);
   const now = dpsNow(), hz = dpsZoneAt(g.hero.x, g.hero.y);
   for (const z of DPS_ZONES) {
     const c = DPS_CTRS[z.id - 1];
@@ -10883,9 +10931,8 @@ function drawDpsArea(ctx: CanvasRenderingContext2D, g: Game, camX: number, camY:
     ctx.globalAlpha = 1; dpsText(ctx, "R", px + TS / 2, py + TS / 2, z.col, 9);
     // sign: zone name + counter
     const c = DPS_CTRS[z.id - 1];
-    // north zones: sign on the hall's north wall row; south zones: sign along the bottom edge of the zone (the act-boss
-    // sprites are ~3 tiles tall and reach up into the divider row, so a sign there would sit on top of the boss)
-    const cx = sx + w / 2, cy = z.id <= 2 ? sy - TS * 0.5 : sy + h - 13;
+    // sign inside the room near its top (rows 39..40): below the doorway in the north wall and well above the dummies
+    const cx = sx + w / 2, cy = (z.r.y0 + 2) * TS - camY;
     const bw = Math.min(w - 8, 220), bh = 24;
     ctx.globalAlpha = 0.82; ctx.fillStyle = "#0a0814"; ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
     ctx.globalAlpha = 1; ctx.strokeStyle = z.col; ctx.lineWidth = 1; ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
@@ -10907,7 +10954,7 @@ function drawDpsMinimap(ctx: CanvasRenderingContext2D, g: Game, mx0: number, my0
   ctx.restore();
 }
 function genCamp(g: Game): void {
-  setMapSize(BASE_MAP);
+  setMapSize(DPS_CAMP_MAP); // 2026-12-07 camp grows to 64x64 for the expanded DPS testing hall (plaza unchanged)
   g.xps = []; g.shrine = null; g.swarm = null; g.hz = null; g.slide = null; g.artCave = null; g.artAlert = null;
   g.bio = null;
   g.splats = [];
@@ -17796,6 +17843,7 @@ function makeCombined(inputs: Item[], depth: number, primary?: Item): Item | nul
   }
   carryCombineSockets(it, primary ?? a);
   if (rar >= 7 && (it.st ? it.st.length : 0) >= 10) markGolden(it);
+  petPrisMvFloor(it); // Prismatic pet Movement Speed floor (ability may have been re-rolled above)
   return it;
 }
 // Set combine: 3 set pieces of the same kind, rarity and stars.
@@ -18132,7 +18180,7 @@ function goldLine(cost: number, gold: number, kind: "price" | "sell" | "salvage"
   return { t: lab + " " + fmtg(cost) + " \u00b7 You have " + fmtg(gold), bad: kind !== "sell" && kind !== "salvage" && gold < cost };
 }
 function itemPower(it: Item, lvl: number): number {
-  if (it.kind === "pet") { const stars = it.st ? it.st.length : 0; return Math.max(1, safeRound((36 * RM[it.rar] * (it.ilvl + 4) / 8 + 220 * PSH[Math.max(0, Math.min(7, it.rar))] * Math.min(1, (it.ilvl + 4) / (lvl + 4))) * (1 + 0.12 * stars) * prisStarMul(it))); }
+  if (it.kind === "pet") { const stars = it.st ? it.st.length : 0; return Math.max(1, safeRound((36 * RM[it.rar] * (it.ilvl + 4) / 8 + 220 * petShotShare(it.rar) * Math.min(1, (it.ilvl + 4) / (lvl + 4))) * (1 + 0.12 * stars) * prisStarMul(it))); }
   let v = it.atk * 2 + it.def * 1.5 + it.block * 0.8;
   const b = it.bonus;
   v += (b.hp ?? 0) * 0.3 + (b.atk ?? 0) * 2 + (b.def ?? 0) * 1.5 + (b.crit ?? 0) * 1.2 + (b.spd ?? 0) * 1.2 + (b.regen ?? 0) * 6 + (b.mv ?? 0) * 0.9;
@@ -18574,6 +18622,7 @@ function o6PhaseAfter(g: Game, e: En, paramount: boolean): void {
 }
 function hurtEn(g: Game, e: En, dmg: number, src?: DmgSrc | null): number {
   if (dmg <= 0 || e.hp <= 0) return 0;
+  if (e.dmy && dpsSpillBlocked(g, e)) return 0; // DPS hall: no spill-over between rooms
   if (NK_SCALE !== 1) dmg = Math.max(1, safeRound(dmg * NK_SCALE));
   markHitDir(g, e);
   if (isBossFoe(e) && !(src && src.p) && !e.chm) { // C1: Prismatic stars hit bosses harder (Paramount unchanged)
@@ -19301,8 +19350,18 @@ function optimizeHands(g: Game): boolean {
   g.sfx("equip");
   return true;
 }
+// 2026-12-07 Prismatic-pet guard: auto-equip never swaps a worn Prismatic pet for a lower-rarity pet, except one case:
+// a 0-1 star Prismatic pet may be displaced by a 4-star Relic pet (set relic included). Explicit rule, independent of stats.
+function petSwapBlocked(g: Game, it: Item): boolean {
+  const cur = g.eq.pet;
+  if (!cur || cur.kind !== "pet" || it.kind !== "pet" || cur === it) return false;
+  if (cur.rar < 7 || it.rar >= 7) return false;
+  const allowed = starCount(cur) <= 1 && it.rar === 6 && starCount(it) >= 4;
+  return !allowed;
+}
 function wouldAutoEquip(g: Game, it: Item): { eq: Eq; back: Item[] } | null {
   if (!g.autoEq || it.kind === "gem") return null;
+  if (petSwapBlocked(g, it)) return null;
   const cur = eqScore(g.lvl, g.eq);
   const hands: ("rh" | "lh" | undefined)[] = (isOneHand(it) || (isTwo(it) && canDualTwo(g.eq))) ? ["rh", "lh"] : [undefined];
   let best = cur;
@@ -31549,6 +31608,16 @@ try {
       }
       return out;
     },
+    // pet shots at every dummy (pet target choice + pet damage path), for the spill-over test
+    petShots: (): unknown => {
+      const g = MINE_G ?? LIVE; if (!g) return null;
+      if (!g.eq.pet) { const p = makePet(Math.max(1, g.lvl), 7, g.depth); g.eq.pet = p; }
+      const st = calc(g.lvl, g.eq);
+      petSnap(g);
+      petTurn(g, st);
+      for (let i = 0; i < 40; i++) petShotTick(g, 0.1);
+      return { pet: !!g.eq.pet };
+    },
     reach: (): number[][] => { const g = MINE_G ?? LIVE; if (!g) return []; const r = reachFromHero(g); const out: number[][] = []; for (let y = 0; y < MH; y++) { const row: number[] = []; for (let x = 0; x < MW; x++) row.push(r[y * MW + x]); out.push(row); } return out; },
     step: (dx: number, dy: number): void => { const g = MINE_G ?? LIVE; if (g) act(g, dx, dy); },
     heroPos: (): number[] => { const g = MINE_G ?? LIVE; return g ? [g.hero.x, g.hero.y] : []; },
@@ -31580,5 +31649,39 @@ try {
       }
       return rows;
     },
+  };
+} catch { /* ignore */ }
+
+try {
+  // test hook: Prismatic pet power / Movement Speed / auto-equip guard (2026-12-07)
+  (window as unknown as { __PETS?: object }).__PETS = {
+    mk: (rar: number, stars: number, ilvl = 200, mv?: number, pab?: number, set?: number): Item => {
+      const it = rar >= 7 ? makeStarredPris(ilvl, "pet", stars) : makePet(ilvl, rar, ilvl);
+      if (rar < 7 && stars > 0) forceStars(it, stars);
+      if (rar < 7 && stars === 0) delete it.st;
+      if (mv !== undefined) { if (mv > 0) it.bonus.mv = mv; else delete it.bonus.mv; }
+      if (pab !== undefined && rar >= 7) it.pab = pab;
+      if (set !== undefined) it.set = set;
+      return it;
+    },
+    power: (it: Item, lvl = 200): number => petPower(lvl, it),
+    share: (): number[] => [0, 1, 2, 3, 4, 5, 6, 7].map((r) => petShotShare(r)),
+    oldShare: (): number[] => PSH.slice(),
+    rm: (): number[] => RM.slice(),
+    mvOf: (it: Item): number => itemBonus(it, "mv") + petMvAbility(it),
+    mvMaxLower: (): number => { let m = 0; for (let il = 1; il <= 3000; il += 1) for (let r = 0; r < 7; r++) m = Math.max(m, mvItemMax(il, r)); return m; },
+    fix: (it: Item): void => { mvFixItem(it); },
+    optimize: (worn: Item, cand: Item): unknown => {
+      const g = MINE_G ?? LIVE; if (!g) return null;
+      g.autoEq = true;
+      g.eq.pet = worn;
+      g.bag = g.bag.filter((b: Item) => b.kind !== "pet");
+      g.bag.push(cand);
+      optimizeEquipped(g);
+      const w = g.eq.pet;
+      return { wornIsCand: w === cand, wornIsWorn: w === worn, wornRar: w ? w.rar : null, wornStars: w ? starCount(w) : null };
+    },
+    blocked: (worn: Item, cand: Item): boolean => { const g = MINE_G ?? LIVE; if (!g) return false; const prev = g.eq.pet; g.eq.pet = worn; const b = petSwapBlocked(g, cand); g.eq.pet = prev; return b; },
+    score: (pet: Item | null): number => { const g = MINE_G ?? LIVE; if (!g) return 0; return eqScore(g.lvl, { ...g.eq, pet }); },
   };
 } catch { /* ignore */ }
