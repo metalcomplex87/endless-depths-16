@@ -34,13 +34,13 @@ const deep = rows.filter((r) => r.d >= 500);
 // that even with O6 off (starred kits deep; O6 may only lower HP for star-free kits) O6 must not add more than ~10%.
 const slowAnyway = (r) => r.basicBefore > 225;
 rec("d500+: basic attacks <= 3.5 min (or no slower than without O6 +10% where already slower)", deep.every((r) => slowAnyway(r) ? r.basicAfter <= r.basicBefore * 1.1 + 15 : r.basicAfter <= 225), deep.map((r) => r.d + "/" + r.st + ":" + Math.round(r.basicAfter) + (slowAnyway(r) ? "(pre " + Math.round(r.basicBefore) + ")" : "")).join(" "));
-rec("d500+: full combat 1.5-3 min where reachable", deep.every((r) => (r.fullBefore > 185) || (r.fullAfter >= 85 && r.fullAfter <= 185)), deep.map((r) => r.d + "/" + r.st + ":" + Math.round(r.fullAfter)).join(" "));
+rec("d500+: full combat <= 3 min where reachable (2026-12-07 smooth ramp: no 1.5 min floor any more)", deep.every((r) => (r.fullBefore > 185) || (r.fullAfter <= 185)), deep.map((r) => r.d + "/" + r.st + ":" + Math.round(r.fullAfter)).join(" "));
 rec("stronger kits win faster (d500/d1000: 0* > 5* > 10*, basic and full)", [500, 1000].every((d) => { const a = deep.filter((r) => r.d === d); return a[0].basicAfter > a[1].basicAfter && a[1].basicAfter > a[2].basicAfter && a[0].fullAfter > a[1].fullAfter && a[1].fullAfter > a[2].fullAfter; }), "");
-rec("3 transitions per matched fight (none when O6 left the boss as is)", deep.every((r) => r.phasesBasic === (r.mul === 1 ? 0 : 3)), deep.map((r) => r.phasesBasic).join(","));
+rec("no invulnerable transitions (2026-12-07: removed)", deep.every((r) => r.phasesBasic === 0), deep.map((r) => r.phasesBasic).join(","));
 const mg = await H("o6Migrate");
-rec("boss saved by the 13:19 build is re-matched (not left at x1e6), HP fraction kept", mg.ver === 2 && Math.abs(mg.migratedMhp - mg.freshMhp) <= mg.freshMhp * 0.02 && Math.abs(mg.frac - 0.6) < 0.01, JSON.stringify(mg));
+rec("boss saved by the 13:19 build is re-matched (not left at x1e6), HP fraction kept", mg.ver === 3 && Math.abs(mg.migratedMhp - mg.freshMhp) <= mg.freshMhp * 0.02 && Math.abs(mg.frac - 0.6) < 0.01, JSON.stringify(mg));
 const pa = await H("o6Para");
-rec("Paramount ignores the cap and phase clamp; a normal hit of the same size is capped", pa.paramountDealt >= Math.round(pa.mhp * 0.6) * 0.99 && pa.normalFrac < 0.05, JSON.stringify(pa));
+rec("Paramount lands; a normal hit of the same size is no longer capped (2026-12-07: per-second cap removed)", pa.paramountDealt >= Math.round(pa.mhp * 0.6) * 0.99 && pa.normalFrac >= 0.05, JSON.stringify(pa));
 // live: Paramount exempt check + cap on the real hero (uses the existing paramount hook if present)
 rec("no page errors", errs.length === 0, errs.join(" | "));
 await b.close();

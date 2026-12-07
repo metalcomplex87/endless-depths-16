@@ -18544,7 +18544,23 @@ function o6ZeroStar(eq: Eq): boolean {
   for (const k of EQK) { const it = eq[k]; if (!it || it.rar < 7 || it.kind === "gem") continue; n++; if (it.st && it.st.length > 0) return false; }
   return n > 0;
 }
+// 2026-12-07 (owner): the depth-500 cliff becomes a smooth ramp. Extra boss HP multiplier = 1 + O6_RAMP_MAX * (1 - e^-(d-500)/O6_RAMP_LEN):
+// x1.000 at d500 (same as d499), x1.09 at d750, x1.16 at d1000, x1.21 at d1250; past ~d1300 the old target is x1 for his kit, so the cap keeps x1.
+// It is capped by the old gear-matched target (o6LegacyTargetMul), so no boss is ever tougher than under the Nov 18 O6,
+// and it never lowers a boss below its rolled HP (the old star-free lowering is kept only where the old target was < 1).
+// The per-second damage cap (o6Gate) and the 75/50/25% invulnerable transitions are off (O6_CAP_ON / O6_PHASES_ON).
+const O6_RAMP_MAX = 0.40, O6_RAMP_LEN = 1000;
+const O6_CAP_ON = false, O6_PHASES_ON = false;
+function o6RampMul(depth: number): number {
+  const x = Math.max(0, (depth || 0) - O6_D0);
+  return 1 + O6_RAMP_MAX * (1 - Math.exp(-x / O6_RAMP_LEN));
+}
 function o6TargetMul(g: Game, e: En): number {
+  const old = o6LegacyTargetMul(g, e);
+  if (old < 1) return old;
+  return Math.max(1, Math.min(o6RampMul(g.depth), old));
+}
+function o6LegacyTargetMul(g: Game, e: En): number {
   const st = calc(g.lvl, g.eq);
   const bw = st.bw;
   const k = bw ? bw.k : 0;
@@ -18562,7 +18578,7 @@ function o6TargetMul(g: Game, e: En): number {
   if (m >= 1) return Math.min(O6_MAXMUL, m);
   return o6ZeroStar(g.eq) ? Math.max(O6_MINMUL, m) : 1; // lower only for star-free kits
 }
-const O6_VER = 2; // 2 = 14:05 CT retune; bosses saved by the 13:19 build (o6 = 1) are un-scaled and re-matched once
+const O6_VER = 3; // 3 = 2026-12-07 smooth ramp; 2 = 14:05 CT retune; bosses saved by the 13:19 build (o6 = 1) are un-scaled and re-matched once
 function o6Apply(g: Game, e: En): void {
   if (e.o6 === O6_VER) return;
   if (e.o6 && e.o6m && e.o6m > 0 && e.o6m !== 1) scaleBossPools(e, 1 / e.o6m); // keeps the HP fraction
@@ -18578,6 +18594,7 @@ function o6Apply(g: Game, e: En): void {
 }
 // returns the damage allowed through (0 = fully blocked) for a non-Paramount hit on a boss at d500+
 function o6Gate(g: Game, e: En, dmg: number): number {
+  if (!O6_CAP_ON) return dmg; // 2026-12-07: per-second cap removed (smooth HP ramp instead)
   if (e.o6m === 1) return dmg; // not matched (already slow): no cap
   const now = o6Clock(g);
   if ((e.o6inv ?? 0) - now > O6_PH_T + 0.01) e.o6inv = 0; // clock reset after a reload: never strand a boss in a transition
@@ -18601,6 +18618,7 @@ function o6Gate(g: Game, e: En, dmg: number): number {
 }
 // clamps a non-Paramount hit at the next phase threshold and starts the 4 s transition when it is reached
 function o6PhaseClamp(e: En, dmg: number): number {
+  if (!O6_PHASES_ON) return dmg; // 2026-12-07: invulnerable transitions removed
   const ph = e.o6ph ?? 0;
   if (ph >= O6_PH.length) return dmg;
   const floor = Math.floor(O6_PH[ph] * e.mhp);
@@ -18608,6 +18626,7 @@ function o6PhaseClamp(e: En, dmg: number): number {
   return Math.max(0, e.hp - floor);
 }
 function o6PhaseAfter(g: Game, e: En, paramount: boolean): void {
+  if (!O6_PHASES_ON) return; // 2026-12-07: invulnerable transitions removed
   let ph = e.o6ph ?? 0;
   const f = e.hp / Math.max(1, e.mhp);
   if (paramount) { while (ph < O6_PH.length && f <= O6_PH[ph]) ph++; e.o6ph = ph; return; }
