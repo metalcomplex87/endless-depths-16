@@ -127,7 +127,7 @@ interface Ult { n: string; el: El; pat: number; c2: string; i: number; fx?: numb
 interface Item { id: number; seed: number; kind: Kind; rar: number; ilvl: number; name: string; atk: number; def: number; block: number; bonus: Partial<Record<Bonus, number>>; d: number[]; spells?: Spell[]; pas?: Passive[]; ult?: number; ef?: number[][]; pt?: number; set?: number; st?: number[][]; wel?: El; sk?: { c: number; g?: { typ: number; rar: number; s?: number } }[]; gt?: number; gs?: number; golden?: boolean; pab?: number; prt?: number; ww?: number; mvv?: number }
 interface WInfo { n: string; two: boolean; dmg: number; spd: number; crit: number; reach: number; range: number; magic: boolean; cleave: boolean; pierce: number; stun: number; knock: number; grip: number; note: string; bases: string[] }
 interface Fam { n: string; v: string[]; h: number[]; s: number; e: string; hp: number; atk: number; def: number; min: number; tr: Trait | null }
-interface En { id: number; x: number; y: number; ax: number; ay: number; f: number; v: number; cls: number; hp: number; mhp: number; atk: number; def: number; xp: number; name: string; tr: Trait[]; stun: number; child: boolean; hit: number; bump: number; bdx: number; bdy: number; awake: boolean; face: number; pal: string[]; burn: number; burnD: number; slow: number; weak: number; fear: number; gob?: number; hunt?: number; bl?: number; blD?: number; poi?: number; poD?: number; doom?: number; doomD?: number; chm?: number; mk?: number; dis?: number; at?: number; ra?: number; rare?: number; pack?: number; lead?: number; elW?: El; elR?: El[]; shd?: number; mshd?: number; act?: number; phase?: number; abt?: number; abc?: number; abCd?: number; abIntro?: boolean; se?: number; ue?: number; bN?: number; packId?: number; ovn?: number; ovm?: number; ovhp?: number; ovmhp?: number; pm?: number; pmShown?: boolean; ct?: number; sgc?: number; sw?: number; gat?: number; o6?: number; o6m?: number; o6ph?: number; o6inv?: number; o6t?: number; o6b?: number; o6rt?: number; efw?: number; ssw?: number }
+interface En { id: number; x: number; y: number; ax: number; ay: number; f: number; v: number; cls: number; hp: number; mhp: number; atk: number; def: number; xp: number; name: string; tr: Trait[]; stun: number; child: boolean; hit: number; bump: number; bdx: number; bdy: number; awake: boolean; face: number; pal: string[]; burn: number; burnD: number; slow: number; weak: number; fear: number; gob?: number; hunt?: number; bl?: number; blD?: number; poi?: number; poD?: number; doom?: number; doomD?: number; chm?: number; mk?: number; dis?: number; at?: number; ra?: number; rare?: number; pack?: number; lead?: number; elW?: El; elR?: El[]; shd?: number; mshd?: number; act?: number; phase?: number; abt?: number; abc?: number; abCd?: number; abIntro?: boolean; se?: number; ue?: number; bN?: number; packId?: number; ovn?: number; ovm?: number; ovhp?: number; ovmhp?: number; pm?: number; pmShown?: boolean; ct?: number; sgc?: number; sw?: number; gat?: number; o6?: number; o6m?: number; o6ph?: number; o6inv?: number; o6t?: number; o6b?: number; o6rt?: number; efw?: number; ssw?: number; cb?: number }
 interface Drop { x: number; y: number; item: Item | null; pot: boolean; gold: number }
 interface Chest { x: number; y: number; open: boolean; rar: number; starter?: boolean; items?: Item[]; bur?: boolean; fit?: number } // fit 1 = 2x2 footprint at x..x+1,y..y+1; 2 = legacy 1x1 (no room for 2x2)
 interface Torch { x: number; y: number; typ: number; dir: number; ph: number }
@@ -170,6 +170,7 @@ interface Game {
   gambler?: { x: number; y: number } | null; gambPity?: number;
   mvAcc?: number; es?: ES; pshots?: PShot[]; petDmg?: number; pSnap?: [En, number][]; pDps?: number; thSeen?: number[]; thShift?: number; thNew?: boolean; wxs?: number; mw?: number; mh?: number; xps?: PortalSpot[]; shrine?: Shrine | null; swarm?: Swarm | null; arts?: number[]; artCave?: ArtCave | null; shrUsedD?: number; trophyOpen?: boolean; hz?: Uint8Array | null; slide?: { dx: number; dy: number; t: number } | null; trophyAt?: { x: number; y: number };
   spSw?: SpSw | null; spSwD?: number[]; // 2026-11-20 Spider Swarm: live event + depths already spent (saved)
+  evc?: EvChest[]; // 2026-12-07 event chests (spider swarm / shrine swarm reward), saved until opened
   rt?: boolean; pcd?: number; acd?: number; qd?: number[]; wt?: number; swT?: number;
   autoCombine?: boolean;
   bio?: BioSt | null; // 2026-11-20 biome overlay for this floor (see BIOMES)
@@ -185,7 +186,7 @@ interface Game {
   wallBreak?: boolean; cracks?: number[]; digAt?: { x: number; y: number }; digClock?: number; wallVer?: number;
   warn?: { txt: string; sub: string; c: string; t: number; max: number }; warnGobs?: number[]; warnPort?: string;
   artAlert?: { txt: string; sub: string; t: number; max: number; rc: number; dx: number; dy: number } | null;
-  mine?: MineSt; mineOpen?: boolean; mr?: MineRate; // camp pet excavation (save field "mn"; old saves have none)
+  mine?: MineSt; mineOpen?: boolean; mr?: MineRate; lsv?: number; // lsv: save field "ls" (lastSaved wall clock) of the loaded save // camp pet excavation (save field "mn"; old saves have none)
   hasPrismatic?: boolean; firstPrismaticAt?: number; // sticky: first Prismatic in bag or equipped; never counts stash
 }
 
@@ -2639,14 +2640,19 @@ function enterSecretArena(g: Game): void {
   const spots: number[][] = [[AR.x + 14, AR.y + 6], [AR.x + 16, AR.y + 10], [AR.x + 14, AR.y + 14]];
   const packId = NID;
   let n = 0;
+  // 2026-12-07: the arena's random triple boss is built exactly like a natural triple act boss: an act boss of this depth
+  // (act-boss size/sprite, HP, shield, abilities and act loot) cloned into a pack of three, three overshields each, then the
+  // usual independent x1..x3 power roll. Only the camp/act-cleared side effects are skipped (this is a side room).
+  let first: En | null = null;
   for (const [x, y] of spots) {
     if (!walkable(g, x, y)) continue;
-    const b = mkEnemy(g, x, y, 2, { full: true });
-    b.packId = packId; b.awake = true;
-    applyOvershields(g, b, 3);
+    const b = first ? cloneBoss(g, first, x, y) : mkActBoss(g, x, y);
+    if (!first) first = b;
+    b.packId = packId; b.awake = true; b.cb = 1;
     g.en.push(b); n++;
     used.add(y * MW + x);
   }
+  for (const e of g.en) if (e.packId === packId) applyOvershields(g, e, 3);
   for (const e of g.en) if (e.packId === packId) e.bN = n;
   const arenaBosses = g.en.filter((e: En) => e.packId === packId);
   rollBossPower(g, arenaBosses, true);
@@ -2661,6 +2667,37 @@ function enterSecretArena(g: Game): void {
   saveGame(g); g.notify();
 }
 function arenaBossesLive(g: Game): number { return g.en.filter((e: En) => e.hp > 0 && isBossFoe(e)).length; }
+function inCaveArea(g: Game): boolean { return g.area === "arena" || !!g.arena; }
+// Retroactive (2026-12-07): an arena saved by an older build holds plain mini-boss-sized bosses. Rebuild each living one as
+// the act-boss version (same tile, pack, overshield count, power roll and HP fraction) so it looks and fights like the rest.
+function upgradeCaveBosses(g: Game): number {
+  if (!g || g.mode !== "play" || g.area !== "arena" || !Array.isArray(g.en)) return 0;
+  let n = 0, tmpl: En | null = g.en.find((e: En) => e.hp > 0 && e.act && e.cb) || null;
+  for (let i = 0; i < g.en.length; i++) {
+    const e = g.en[i];
+    if (e.hp <= 0 || e.act || e.cls !== 2 || e.hunt || e.gob || e.child) continue;
+    const frac = Math.max(0.01, Math.min(1, e.hp / Math.max(1, e.mhp)));
+    const nb = tmpl ? cloneBoss(g, tmpl, e.x, e.y) : mkActBoss(g, e.x, e.y);
+    if (tmpl) { nb.pm = undefined; nb.pmShown = false; const base = mkActBoss(g, e.x, e.y); nb.mhp = base.mhp; nb.mshd = base.mshd; nb.shd = base.mshd; nb.atk = base.atk; nb.def = base.def; nb.ovm = 0; nb.ovn = 0; nb.ovhp = 0; nb.ovmhp = 0; }
+    nb.id = e.id; nb.packId = e.packId; nb.bN = e.bN; nb.awake = true; nb.cb = 1; nb.face = e.face;
+    applyOvershields(g, nb, Math.max(0, Math.min(3, e.ovm ?? 3)));
+    nb.ovn = Math.max(0, Math.min(nb.ovm ?? 0, e.ovn ?? (nb.ovm ?? 0)));
+    if (e.pm !== undefined) { applyBossPower(nb, bossPowerOf(e)); nb.pmShown = true; }
+    nb.hp = Math.max(1, safeRound(safeMul(nb.mhp, frac)));
+    nb.abIntro = true;
+    g.en[i] = nb; n++;
+    if (!tmpl) tmpl = nb;
+  }
+  return n;
+}
+// All arena bosses dead: the way out (the arena's camp-portal equivalent) is guaranteed, reachable and marked on the map.
+function caveBossesDown(g: Game): void {
+  if (g.area !== "arena") return;
+  arenaExitSafetyNet(g);
+  g.campPortalNew = (g.time || 0) + 12;
+  setBanner(g, "ARENA CONQUERED", "Exit portal open \u00b7 marked on your map", "#ff4060", 9, 3.4);
+  msg(g, "The challengers are dead. The exit portal is open and marked on your map.", "#ff8080");
+}
 // Secret arena: the exit portal is sealed only while a challenger lives. Once they are all dead (or the portal was lost on a
 // reload / sits in a wall) it is always re-placed on a reachable tile near the hero.
 function arenaExitSafetyNet(g: Game): boolean {
@@ -10117,8 +10154,61 @@ const MR_FLOOR = 0, MR_NORM = 1, MR_RARE = 2, MR_ELITE = 3, MR_SE = 4, MR_UE = 5
 interface MineRate { s: number; c: number[]; d: number; lg: number }
 interface MineSt { p: Item[]; sl: number; t: number; q: number[]; box: Item[]; gd: number; nk: number[]; h: number; a: number; ov: number; rb: number }
 let MINE_NOTE = "";
+// ---------- trusted wall clock for the offline excavation (2026-12-07) ----------
+// The excavation clock lives ONLY in the save payload (mn.t = last moment the game was seen running, plus the
+// top-level ls = wall-clock time the save was written). Nothing about it is kept in localStorage / cookies /
+// IndexedDB, so wiping browser history or site data cannot reset it: the save that comes back (slot, relay heal,
+// Save Code) carries its own stamp. Time is read from clockNow(): the device clock corrected by the relay
+// server's clock (GET ?since=<future> answers {now}) when the relay is reachable; the bare device clock only when
+// offline. The away credit waits (at most CLOCK_WAIT_MS) for that answer so it is computed on the server timeline.
+let CLOCK_OFF = 0;                      // relay server time - device time (ms); 0 until the relay answers
+let CLOCK_SRC: "device" | "relay" = "device";
+let CLOCK_DONE = false;                 // relay asked (answered or failed): the away credit may run
+let CLOCK_TEST_NOW: number | null = null; // test hook only
+const CLOCK_WAIT_MS = 8000;             // never hold the credit longer than this after page start
+const CLOCK_T0 = typeof performance !== "undefined" ? performance.now() : 0;
+let MINE_LIVE: Game | null = null;      // the game whose mn.t was last stamped this session
+const MINE_CREDITED_TO = new Map<number, number>(); // per profile: credit already given up to this time (this page session)
+function clockNow(): number { return CLOCK_TEST_NOW != null ? CLOCK_TEST_NOW : Date.now() + CLOCK_OFF; }
+function clockSettled(): boolean {
+  if (CLOCK_DONE || CLOCK_TEST_NOW != null) return true;
+  try { if (!bkOn()) return true; } catch { return true; }
+  return (typeof performance !== "undefined" ? performance.now() : CLOCK_WAIT_MS) - CLOCK_T0 >= CLOCK_WAIT_MS;
+}
+function clockApply(serverNow: number, t0: number, t1: number): boolean {
+  if (!(typeof serverNow === "number" && isFinite(serverNow) && serverNow > 1.6e12) || !(t1 >= t0) || t1 - t0 > 20000) return false;
+  const off = Math.round(serverNow - (t0 + t1) / 2), d = off - CLOCK_OFF;
+  CLOCK_OFF = off; CLOCK_SRC = "relay";
+  // a stamp already made this session on the old timeline moves with it (no phantom credit / rollback)
+  if (d && MINE_LIVE && MINE_LIVE.mine && MINE_LIVE.mine.t > 0) MINE_LIVE.mine.t += d;
+  if (d) for (const [k, v] of MINE_CREDITED_TO) MINE_CREDITED_TO.set(k, v + d);
+  return true;
+}
+let clockBusy = false;
+async function clockSyncRelay(): Promise<void> {
+  if (clockBusy) return;
+  clockBusy = true;
+  try {
+    if (!bkOn()) return;
+    const base = await bkRelayBase();
+    if (!base) return;
+    const t0 = Date.now();
+    const url = base + (base.indexOf("?") >= 0 ? "&" : "?") + "k=" + encodeURIComponent(ED16_BK_KEY) + "&since=9000000000000&limit=1" + (bkTest() ? "&test=1" : "") + "&_=" + t0;
+    const p = fetch(url, { method: "GET", mode: "cors", credentials: "omit", cache: "no-store", redirect: "follow" })
+      .then((r: Response) => r.json() as Promise<{ ok?: boolean; now?: number }>).then((o: { ok?: boolean; now?: number }) => (o && o.ok && typeof o.now === "number" ? o.now : NaN), () => NaN);
+    const now = await bkTimeout(p, 7000, NaN);
+    clockApply(now, t0, Date.now());
+  } catch { /* offline: device clock */ }
+  finally { CLOCK_DONE = true; clockBusy = false; }
+}
+try {
+  if (typeof window !== "undefined" && typeof setTimeout === "function") {
+    setTimeout(() => { void clockSyncRelay(); }, 50);
+    window.addEventListener("online", () => { if (CLOCK_SRC !== "relay") void clockSyncRelay(); });
+  }
+} catch { /* no window (tests) */ }
 function mineOf(g: Game): MineSt {
-  if (!g.mine) g.mine = { p: [], sl: MINE_FREE_SLOTS, t: Date.now(), q: new Array(17).fill(0), box: [], gd: 0, nk: [], h: 0, a: 0, ov: 0, rb: 0 };
+  if (!g.mine) g.mine = { p: [], sl: MINE_FREE_SLOTS, t: clockNow(), q: new Array(17).fill(0), box: [], gd: 0, nk: [], h: 0, a: 0, ov: 0, rb: 0 };
   if (g.mine.q.length < 17) g.mine.q = g.mine.q.concat(new Array(17 - g.mine.q.length).fill(0));
   return g.mine;
 }
@@ -10151,7 +10241,7 @@ function mineUnpack(v: unknown): MineSt | undefined {
   if (Array.isArray(o.q)) for (let i = 0; i < 17; i++) q[i] = Math.max(0, Math.min(1, num(o.q[i], 0)));
   const nk = Array.isArray(o.nk) ? (o.nk as unknown[]).filter((x: unknown): x is number => typeof x === "number" && x >= 0 && x < NK_REG).map((x: number) => x | 0).slice(0, 16) : [];
   return {
-    p, sl: Math.min(MINE_MAX_SLOTS, Math.max(MINE_FREE_SLOTS, p.length, Math.floor(num(o.s, MINE_FREE_SLOTS)))), t: Math.max(0, num(o.t, Date.now())), q,
+    p, sl: Math.min(MINE_MAX_SLOTS, Math.max(MINE_FREE_SLOTS, p.length, Math.floor(num(o.s, MINE_FREE_SLOTS)))), t: Math.max(0, num(o.t, 0)), q,
     box: items(o.b).slice(0, MINE_BOX_MAX), gd: Math.max(0, Math.floor(num(o.gd, 0))), nk, h: Math.max(0, num(o.h, 0)), a: Math.max(0, num(o.a, 0)), ov: Math.max(0, Math.floor(num(o.ov, 0))), rb: Math.max(0, Math.floor(num(o.rb, 0))),
   };
 }
@@ -10377,11 +10467,19 @@ function mineCredit(g: Game, hours: number): Record<string, unknown> & { hrs: nu
   for (let i = 7; i >= 0; i--) {
     for (const [isGem, n] of [[false, counts[i]], [true, gcounts[i]]] as [boolean, number][]) {
       if (n <= 0) continue;
-      const keep = Math.min(n, room());
-      for (let k = 0; k < keep; k++) {
-        const it = mineMakeFind(isGem, i, d);
-        m.box.push(it); if (isGem) out.gems++; else out.items++;
+      // 2026-12-07: a full chest used to salvage EVERY new find (even Prismatics), so a returning player with an
+      // unopened full chest saw zero new items. Now a find replaces the lowest-tier find in the chest when it is
+      // better (the replaced one is salvaged into the chest gold); only finds no better than everything kept are salvaged.
+      let keep = 0;
+      for (let k = 0; k < n; k++) {
+        if (room() > 0) { m.box.push(mineMakeFind(isGem, i, d)); keep++; continue; }
+        let lo = -1;
+        for (let j = 0; j < m.box.length; j++) if (m.box[j].rar < i && (lo < 0 || m.box[j].rar < m.box[lo].rar)) lo = j;
+        if (lo < 0) break;
+        const v = salvageVal(m.box[lo]); m.gd += v; out.gold += v; out.salv++;
+        m.box[lo] = mineMakeFind(isGem, i, d); keep++;
       }
+      if (isGem) out.gems += keep; else out.items += keep;
       if (n > keep) { const sample = isGem ? makeGem(i, 0, d, 0) : makeItem(d, i, undefined, d); const v = (n - keep) * salvageVal(sample); m.gd += v; out.salv += n - keep; out.gold += v; }
     }
   }
@@ -10401,21 +10499,41 @@ function mineCredit(g: Game, hours: number): Record<string, unknown> & { hrs: nu
   return out;
 }
 // Called every frame while the page is visible. A long gap means the player was away (tab hidden / game closed).
-function mineTick(g: Game, now: number): void {
+// Offline clock (2026-12-07): mn.t is only ever moved forward HERE, after the away credit for the gap has been
+// given, and only once the trusted clock has settled (relay answered / failed / CLOCK_WAIT_MS). Loading a save,
+// autosaves and the profile screens never touch it, so whatever wrote the last save, the gap is measured from it.
+// The credit is persisted at once (slot + relay backup), so reloading cannot hand out the same hours again.
+function mineTick(g: Game, now: number, force = false): void {
   const m = g.mine;
   if (!m) return;
-  if (!(m.t > 0)) { m.t = now; return; }
+  if (!force && !clockSettled()) return; // hold the stamp (and the credit) until the server clock is known
+  const pid = typeof g.pid === "number" ? g.pid : -1;
+  if (!(m.t > 0)) {
+    // no stamp at all (very old / damaged save): fall back to the save's own write time, else start the clock now
+    const fb = g.lsv && g.lsv > 0 && g.lsv <= now ? g.lsv : 0;
+    if (!fb) { m.t = now; MINE_LIVE = g; return; }
+    m.t = fb;
+  }
+  // this page session already credited this profile up to a later time (the same old save loaded again): never twice
+  const done = MINE_CREDITED_TO.get(pid);
+  if (done !== undefined && m.t < done && m.p.length > 0 && done <= now + 1000) m.t = done;
   const gap = now - m.t;
-  if (gap < -MINE_ROLLBACK_TOL_SEC * 1000) { m.t = now; m.rb++; return; } // clock rollback guard
+  if (gap < -MINE_ROLLBACK_TOL_SEC * 1000) { m.t = now; m.rb++; MINE_LIVE = g; return; } // stamp from a clock running ahead: restart, never a credit
   if (gap < 0) return;
+  let credited = false;
   if (gap >= MINE_AWAY_MIN_SEC * 1000 && m.p.length > 0) {
     const r = mineCredit(g, gap / 3600000);
+    credited = r.hrs > 0;
     if (r.hrs > 0 && (r.items || r.gems || r.gold || r.nk)) {
       msg(g, "Your excavation crew dug while you were away (" + mineHrsLabel(r.hrs) + "). Their chest is waiting at camp.", "#ffc870");
       MINE_NOTE = "Welcome back! +" + (r.items + r.gems) + " finds, +" + fmtg(r.gold) + (r.salv ? " (" + r.salv + " low finds salvaged: chest full)" : "") + ".";
     }
   }
-  m.t = now;
+  m.t = now; MINE_LIVE = g;
+  if (credited) {
+    MINE_CREDITED_TO.set(pid, now);
+    try { if (!force && g.mode === "play") saveGame(g, true, true); } catch { /* the next autosave keeps it */ }
+  }
 }
 function mineHrsLabel(h: number): string { const mins = Math.round(h * 60); return mins >= 60 ? Math.floor(mins / 60) + "h " + (mins % 60) + "m" : mins + "m"; }
 function mineBagPets(g: Game): Item[] { return g.bag.filter((it: Item) => it.kind === "pet"); }
@@ -10439,7 +10557,7 @@ function mineAssign(g: Game, id: number): string {
   }
   g.bag.splice(bi, 1);
   if (fee > 0) { g.gold -= fee; g.sfx("coin"); }
-  if (!m.p.length) m.t = Date.now();
+  if (!m.p.length) m.t = clockNow();
   m.p.push(pet);
   if (swapped) mineReturnPet(g, swapped);
   sortInventory(g);
@@ -12099,7 +12217,7 @@ function codeBodyOf(g: Game): Record<string, unknown> {
   return {
     v: 2, d: g.depth, l: g.lvl, x: Math.round(g.xp), g: g.gold, p: g.potions, b: g.best, bl: g.bestLvl, k: g.kills, dt: g.deaths || 0,
     u: Math.max(0, Math.round(g.ultAt - Date.now())), ua: Math.max(0, Math.round((g.ultAtA ?? 0) - Date.now())), ucs: packUltCds(g), pa: Math.max(0, Math.round((g.paraAt ?? 0) - Date.now())), ae: g.autoEq ? 1 : 0, mu: g.muted ? 1 : 0, mo: g.music ? 1 : 0, gm: g.gems ?? 0, ac: g.autoCombine === false ? 0 : 1, cs: packChestShop(g), ct: packChestTypes(g), ctm: g.chestTypeMig ? 1 : 0, wb: g.wallBreak ? 1 : 0, ck: packCracks(g),
-    e: EQK.map((k: EqKey) => packItem(g.eq[k])), s: g.bag.slice(0, bagCap).map((it: Item) => packItem(it)), gb: ensureGemBag(g).slice(0, gemCap).map((it: Item) => packItem(it)), bc: bagCap, gc: gemCap, ts: thSeenCode(g), afx: packArts(g.arts), sud: g.shrUsedD ?? 0, ssd: packSpSwD(g), aal: g.artCave && g.artCave.al ? 1 : 0,
+    e: EQK.map((k: EqKey) => packItem(g.eq[k])), s: g.bag.slice(0, bagCap).map((it: Item) => packItem(it)), gb: ensureGemBag(g).slice(0, gemCap).map((it: Item) => packItem(it)), bc: bagCap, gc: gemCap, ts: thSeenCode(g), afx: packArts(g.arts), sud: g.shrUsedD ?? 0, ssd: packSpSwD(g), ec: packEvChests(g), aal: g.artCave && g.artCave.al ? 1 : 0,
     stsh: [], stg: bankGoldOf(g), bg: bankGoldOf(g),
     ad: g.actCleared ?? 0, bkd: g.bkd && g.bkd.length ? g.bkd : undefined, fr: floorFront(g), fp: pruneFloorSnap(g.snapPrev ?? null), fc: persistCurSnap(g), ms: unpackMerchSub(g.merchSub),
     hx: g.hero.x, hy: g.hero.y, hp: g.hero.hp, dir: heroDir(g.hero), tn: g.turn,
@@ -12117,6 +12235,7 @@ function codeBodyOf(g: Game): Record<string, unknown> {
     nk: nkPackSt(g),
     mn: minePack(g),
     mr: mrPack(g),
+    ls: Math.round(clockNow()), // 2026-12-07 lastSaved: trusted wall clock (relay-corrected) when this save was written
     prf: g.hasPrismatic ? (g.firstPrismaticAt || 1) : 0,
   };
 }
@@ -12133,7 +12252,7 @@ function fullSnapOf(g: Game): Record<string, unknown> {
     ground: g.ground, allies: g.allies, ward: g.ward, autoEq: g.autoEq, music: g.music, autoCombine: g.autoCombine !== false,
     trader: g.trader, ultAt: g.ultAt, ultAtA: g.ultAtA ?? 0, ultAts: g.ultAts ?? {}, paraAt: g.paraAt ?? 0, floorTurn: g.floorTurn, best: g.best, bestLvl: g.bestLvl, deaths: g.deaths, portal: g.portal, vault: g.vault, gobT: g.gobT, locked: g.locked, thSeen: g.thSeen ?? [],
     area: g.area ?? "dungeon", actCleared: g.actCleared ?? 0, bkd: g.bkd ?? [], actCampAt: g.actCampAt ?? 0, front: floorFront(g), snapPrev: g.snapPrev ?? null, snapCur: persistCurSnap(g), gemBag: ensureGemBag(g), bagCap: g.bagCap ?? BAG, gemCap: g.gemCap ?? GEM_BAG, stash: [], stashGold: bankGoldOf(g), bankGold: bankGoldOf(g), campSpot: g.campSpot, stashAt: g.stashAt, restAt: g.restAt, fireAt: g.fireAt, pk: g.pk ?? null, pkShow: g.pkShow ?? null, bpm: g.bpm ?? null, gems: g.gems ?? 0, chestShop: packChestShop(g), chestTypes: packChestTypes(g), chestTypeMig: !!g.chestTypeMig, merchSub: unpackMerchSub(g.merchSub), merchant: g.merchant ?? null,
-    wallBreak: !!g.wallBreak, cracks: packCracks(g), arts: artsOf(g).slice(), shrUsedD: g.shrUsedD ?? 0, spSwD: packSpSwD(g),
+    wallBreak: !!g.wallBreak, cracks: packCracks(g), arts: artsOf(g).slice(), shrUsedD: g.shrUsedD ?? 0, spSwD: packSpSwD(g), evc: packEvChests(g),
     secret: packPortal(g.secret), gobPort: packPortal(g.gobPort), arena: g.arena ?? null, gobCave: g.gobCave ?? null,
     nk: nkPackSt(g),
     hasPrismatic: !!g.hasPrismatic, firstPrismaticAt: g.firstPrismaticAt || 0,
@@ -12857,10 +12976,12 @@ function decodeCode(code: string, prev: Game | null): Game | null {
     normUltCds(g);
     syncLegacyUlt(g);
     g.thSeen = thSeenParse(s.ts);
-    g.arts = unpackArts(s.afx); g.shrUsedD = typeof s.sud === "number" && isFinite(s.sud) ? Math.floor(s.sud) : 0; g.spSwD = unpackSpSwD((s as Record<string, unknown>).ssd);
+    g.arts = unpackArts(s.afx); g.shrUsedD = typeof s.sud === "number" && isFinite(s.sud) ? Math.floor(s.sud) : 0; g.spSwD = unpackSpSwD((s as Record<string, unknown>).ssd); g.evc = unpackEvChests((s as Record<string, unknown>).ec);
     g.actCleared = typeof s.ad === "number" && isFinite(s.ad) ? Math.max(0, Math.floor(s.ad)) : 0;
     g.bkd = cleanBkd(s.bkd);
     g.mine = mineUnpack(s.mn);
+    { const ls = (s as Record<string, unknown>).ls; g.lsv = typeof ls === "number" && isFinite(ls) && ls > 0 ? ls : (LOAD_WRAP_T > 0 ? LOAD_WRAP_T : undefined); }
+    if (g.mine && !(g.mine.t > 0) && g.lsv) g.mine.t = g.lsv; // old saves without mn.t: the save's own time, never "now"
     mineClampCrew(g);
     g.mr = mrUnpack(s.mr);
     g.front = typeof s.fr === "number" && isFinite(s.fr) ? Math.max(g.depth, Math.floor(s.fr)) : g.depth;
@@ -12909,6 +13030,7 @@ function decodeCode(code: string, prev: Game | null): Game | null {
     maybeFireArtCaveAlert(g);
     repairCampBossHybrid(g);
     campPortalSafetyNet(g);
+    upgradeCaveBosses(g); evcSafetyNet(g, true); // 2026-12-07: retroactive cave-boss size/strength + event-chest reachability
     expandFeaturesOnLoad(g);
     const packed = Array.isArray(s.stsh) ? s.stsh : [];
     const codeItems = packed.map((a: unknown) => unpackItem(a)).filter((it: Item | null): it is Item => !!it);
@@ -13027,6 +13149,7 @@ function validItem(o: unknown): Item | null {
   NID = Math.max(NID, it.id + 1);
   return it;
 }
+let LOAD_WRAP_T = 0; // wrapper "t" of the slot being loaded (fallback stamp for saves older than mn.t / ls)
 function loadGame(prev: Game | null, rawIn?: string | null): Game | null {
   try {
     let raw: string | null;
@@ -13049,7 +13172,9 @@ function loadGame(prev: Game | null, rawIn?: string | null): Game | null {
     if (s.compact === 2 && typeof s.z === "string") {
       const js = lzd(s.z);
       if (!js) return null;
-      const g = decodeCode(CODE_PRE + lzc(js), prev);
+      LOAD_WRAP_T = typeof s.t === "number" && isFinite(s.t) ? s.t : 0;
+      let g: Game | null;
+      try { g = decodeCode(CODE_PRE + lzc(js), prev); } finally { LOAD_WRAP_T = 0; }
       if (g) {
         if (typeof s.hp === "number" && isFinite(s.hp)) g.hero.hp = Math.max(1, Math.min(calc(g.lvl, g.eq).maxHp, Math.floor(s.hp as number)));
         if (typeof s.hx === "number" && typeof s.hy === "number" && inb(Math.floor(s.hx as number), Math.floor(s.hy as number))) {
@@ -13089,7 +13214,7 @@ function loadGame(prev: Game | null, rawIn?: string | null): Game | null {
     g.splats = [];
     g.map = map; g.seen = seen; g.vis = new Uint8Array(MW * MH);
     g.thSeen = thSeenParse(s.thSeen);
-    g.arts = unpackArts(s.arts); g.shrUsedD = typeof s.shrUsedD === "number" && isFinite(s.shrUsedD) ? Math.floor(s.shrUsedD as number) : 0; g.spSwD = unpackSpSwD((s as Record<string, unknown>).spSwD);
+    g.arts = unpackArts(s.arts); g.shrUsedD = typeof s.shrUsedD === "number" && isFinite(s.shrUsedD) ? Math.floor(s.shrUsedD as number) : 0; g.spSwD = unpackSpSwD((s as Record<string, unknown>).spSwD); g.evc = unpackEvChests((s as Record<string, unknown>).evc);
     g.theme = themeOf(g.depth);
     THDREAD = (g.area === "camp" || g.vault) ? 0 : dreadT(g.depth);
     if (!g.thSeen.includes(g.theme)) g.thSeen.push(g.theme);
@@ -13182,6 +13307,7 @@ function loadGame(prev: Game | null, rawIn?: string | null): Game | null {
     migrateActFloor(g);
     repairCampBossHybrid(g);
     campPortalSafetyNet(g);
+    upgradeCaveBosses(g); evcSafetyNet(g, true); // 2026-12-07: retroactive cave-boss size/strength + event-chest reachability
     expandFeaturesOnLoad(g);
     if (fromBak && raw) { memSave = raw; lsSet(activeSaveKey(), raw); ssSet(activeSaveKey(), raw); idbPut(activeSaveKey(), raw); saveFlag = true; }
     migrateGameSockets(g);
@@ -13778,7 +13904,8 @@ function killLoot(g: Game, e: En): void {
   const d = g.depth;
   const cx = e.ax * TS + 12, cy = e.ay * TS + 12;
   g.kills++;
-  if (e.ssw && g.spSw && g.spSw.on) g.spSw.kills++; // spider swarm: counted; the spider still drops its normal loot below
+  if (g.spSw && g.spSw.on) g.spSw.kills++; // spider swarm (2026-12-07): every kill made while it runs counts toward the chest tier; spiders still drop normal loot below
+  if (g.swarm && !e.sw) g.swarm.kills++; // shrine swarm (2026-12-07): kills of non-swarm foes during the event count too (swarm spawns are counted below)
   sockOnKill(g, e);
   petHarvestOnKill(g);
   const gm = efGoldMul(g, e);
@@ -13865,7 +13992,8 @@ function killLoot(g: Game, e: En): void {
     e.hp = 0;
     const more = packRemain(g, e) > 0 || !!livingActBoss(g);
     fountainActLoot(g, e, more, bossPowerOf(e));
-    if (!more) {
+    if (!more && inCaveArea(g)) caveBossesDown(g); // arena triple boss (2026-12-07): exit portal guaranteed + marked; no act/camp side effects
+    else if (!more) {
       g.actCleared = Math.max(g.actCleared ?? 0, g.depth);
       openCampPortal(g);
       campPortalSafetyNet(g); // belt and braces: the portal must be real, reachable and marked the moment the boss falls
@@ -20443,7 +20571,7 @@ const WX_LIST: { k: WxKind; n: string; w: number; icon: string }[] = [
 // ---------- Item 15: shrine swarm ----------
 type Shrine = { x: number; y: number; used?: number; f?: number }; // f 1 = 2x2 footprint at x..x+1,y..y+1; 2 = legacy 1x1
 type Swarm = { t: number; kills: number; acc: number; spawned: number; pool: number[]; df?: Int16Array; dfK?: string };
-const SHRINE_MIN_DEPTH = 26, SHRINE_CH = 0.05, SWARM_SEC = 60, SWARM_CAP = 40, SWARM_RATE = 6, SWARM_BURST = 18;
+const SHRINE_MIN_DEPTH = 26, SHRINE_CH = 0.05, SWARM_SEC = 60, SWARM_CAP = 40, SWARM_RATE = 9, SWARM_BURST = 18; // 2026-12-07 rate 6 -> 9: 18 + 9*60 = 558 spawns, so the 500-kill chest tier is reachable (live cap unchanged)
 const SWARM_TIERS: { k: number; n: string; c: string; items: number; min: number; il: number; gold: number; gems: number; pris: number }[] = [
   { k: 25, n: "Bronze", c: "#d08a50", items: 2, min: 1, il: 0, gold: 4, gems: 0, pris: 0 },
   { k: 40, n: "Silver", c: "#d0d8e8", items: 3, min: 2, il: 1, gold: 7, gems: 0, pris: 0 },
@@ -20471,11 +20599,12 @@ function swarmRewardOf(kills: number): SwarmReward | null {
 }
 function swarmGoldPay(g: Game, goldMul: number): number { return Math.round((40 + g.depth * 18) * goldMul * gemGoldMul(g)); }
 function swarmHudBits(kills: number): { kills: number; goal: number; tier: string; line: string; count: string } {
-  const base = SWARM_TIERS[0].k, ti = swarmTierOf(kills), nx = SWARM_TIERS[ti + 1];
-  if (ti < 0) return { kills, goal: base, tier: "", line: "Bronze at " + base, count: kills + "/" + base + " KILLS" };
-  const T = SWARM_TIERS[ti];
-  if (!nx) return { kills, goal: T.k, tier: T.n, line: T.n + " · MAX", count: kills + " KILLS" };
-  return { kills, goal: nx.k, tier: T.n, line: T.n + " · next " + nx.n + " " + nx.k, count: kills + "/" + nx.k + " KILLS" };
+  // 2026-12-07: the HUD shows the event-chest tiers (the reward is now a chest dropped where the event ends)
+  const ti = evcTierOf(kills), nx = EVC_TIERS[ti + 1];
+  if (ti < 0) return { kills, goal: EVC_TIERS[0].k, tier: "", line: EVC_TIERS[0].s + " at " + EVC_TIERS[0].k, count: kills + "/" + EVC_TIERS[0].k + " KILLS" };
+  const T = EVC_TIERS[ti];
+  if (!nx) return { kills, goal: T.k, tier: T.s, line: T.s + " \u00b7 MAX", count: kills + " KILLS" };
+  return { kills, goal: nx.k, tier: T.s, line: T.s + " \u00b7 next " + nx.s + " " + nx.k, count: kills + "/" + nx.k + " KILLS" };
 }
 function packShrine(s: Shrine | null | undefined): Shrine | null {
   if (!s || typeof s.x !== "number" || typeof s.y !== "number" || !inb(s.x, s.y)) return null;
@@ -20712,26 +20841,17 @@ function endSwarm(g: Game, died: boolean): void {
   for (const e of g.en) if (e.sw && e.hp > 0) { burst(g, e.x * TS + 12, e.y * TS + 12, 6, ["#ff4060", "#400010"], 30, 30); e.hp = 0; }
   g.en = g.en.filter((e: En) => e.hp > 0);
   if (died) { msg(g, "The shrine swarm ends with your death. The shrine crumbles.", "#ff6060"); return; }
-  const Rwd = swarmRewardOf(S.kills);
-  if (!Rwd) {
-    setBanner(g, "SWARM SURVIVED", S.kills + " kills \u00b7 below Bronze (" + SWARM_TIERS[0].k + ") \u00b7 no reward", "#c0a0a0", 9, 4);
+  // 2026-12-07: the reward is an event chest dropped on a reachable tile next to the hero (tiers every 100 kills)
+  const c = dropEvChest(g, "shrine", S.kills);
+  if (!c) {
+    setBanner(g, "SWARM SURVIVED", S.kills + " kills \u00b7 below " + EVC_TIERS[0].s + " (" + EVC_TIERS[0].k + ") \u00b7 no chest", "#c0a0a0", 9, 4);
     msg(g, "The swarm recedes. " + S.kills + " kills - not enough to stir the shrine's hoard.", "#c0a0a0");
     return;
   }
-  const d = g.depth, x = g.shrine ? g.shrine.x : g.hero.x, y = g.shrine ? g.shrine.y : g.hero.y;
-  let prisN = 0;
-  for (let i = 0; i < Rwd.items; i++) {
-    let rar = Math.max(Rwd.min, rollRar(1.3 + Rwd.ti * 0.08, Rwd.min, d));
-    if (i === 0 && Rwd.pris > 0 && R() < Rwd.pris) { rar = 7; prisN++; }
-    rar = Math.min(rar, 7);
-    giveItem(g, makeItem(d + Rwd.il, rar), x, y);
-  }
-  for (let i = 0; i < Rwd.gems; i++) giveDroppedGem(g, x, y, d + Rwd.il, true);
-  const gd = swarmGoldPay(g, Rwd.gold);
-  g.gold += gd;
-  setBanner(g, "SWARM TIER: " + Rwd.n.toUpperCase() + "!", S.kills + " kills \u00b7 " + Rwd.items + " items" + (prisN ? " incl. PRISMATIC" : "") + " \u00b7 +" + gd + "g", Rwd.c, 10 + Rwd.ti, 4);
-  msg(g, "Shrine swarm complete: " + S.kills + " kills \u2192 " + Rwd.n + " tier (" + Rwd.items + " items" + (Rwd.gems ? ", " + Rwd.gems + " gems" : "") + ", +" + gd + " gold).", Rwd.c);
-  g.flash = 0.5; g.flashC = Rwd.c; g.sfx("levelup");
+  const P = EVC_TIERS[c.tier];
+  setBanner(g, "SWARM SURVIVED: " + P.n.toUpperCase() + "!", S.kills + " kills \u00b7 a " + P.n + " appears beside you", P.c, 10 + c.tier, 4.5);
+  msg(g, "Shrine swarm complete: " + S.kills + " kills \u2192 " + P.n + " dropped beside you (" + P.blurb + "). Walk into it to open.", P.c);
+  g.flash = 0.5; g.flashC = P.c; g.sfx("levelup");
   saveGame(g, true);
 }
 function drawShrine(ctx: CanvasRenderingContext2D, g: Game, camX: number, camY: number, t: number): void {
@@ -20775,7 +20895,7 @@ function drawShrine(ctx: CanvasRenderingContext2D, g: Game, camX: number, camY: 
 }
 function drawSwarmHud(ctx: CanvasRenderingContext2D, g: Game, t: number): void {
   const S = g.swarm; if (!S) return;
-  const bits = swarmHudBits(S.kills), ti = swarmTierOf(S.kills);
+  const bits = swarmHudBits(S.kills), ti = evcTierOf(S.kills);
   const secs = Math.max(0, Math.ceil(S.t));
   ctx.save();
   ctx.fillStyle = "rgba(20,0,8,0.78)"; ctx.fillRect(VW / 2 - 78, HUD + 26, 156, 34);
@@ -20785,7 +20905,7 @@ function drawSwarmHud(ctx: CanvasRenderingContext2D, g: Game, t: number): void {
   ctx.fillText("0:" + String(secs).padStart(2, "0"), VW / 2 - 42, HUD + 40);
   ctx.font = "bold 10px monospace"; ctx.fillStyle = "#ffd040";
   ctx.fillText(bits.count, VW / 2 + 32, HUD + 38);
-  ctx.font = "6px monospace"; ctx.fillStyle = ti >= 0 ? SWARM_TIERS[ti].c : "#c0a0a0";
+  ctx.font = "6px monospace"; ctx.fillStyle = ti >= 0 ? EVC_TIERS[ti].c : "#c0a0a0";
   ctx.fillText(bits.line, VW / 2 + 32, HUD + 50);
   ctx.fillStyle = "#ff3060"; ctx.fillRect(VW / 2 - 74, HUD + 56, Math.max(0, 148 * S.t / SWARM_SEC), 2);
   ctx.restore();
@@ -20803,7 +20923,7 @@ function drawSwarmHud(ctx: CanvasRenderingContext2D, g: Game, t: number): void {
 // so dying, respawning, reloading mid-swarm or revisiting the depth never re-triggers it. Other depths still roll.
 type SpSw = { d: number; on: number; arm: number; t: number; kills: number; acc: number; spawned: number; pool: number[]; sec: number; dirs: number[]; tiers: number[]; maxLive: number; bonus?: { items: number; gold: number; gems: number } };
 const SPSW_MIN_DEPTH = 51, SPSW_CH = SHRINE_CH, SPSW_SEC = 60, SPSW_ARM = 4;
-const SPSW_BURST = 24, SPSW_RATE = 5, SPSW_CAP = 45, SPSW_MAX_TOTAL = 330, SPSW_SE_CAP = 4, SPSW_UE_CAP = 2;
+const SPSW_BURST = 24, SPSW_RATE = 9, SPSW_CAP = 45, SPSW_MAX_TOTAL = 560, /* 2026-12-07: was 5/s and 330 total; 500-kill chest tier must be reachable */ SPSW_SE_CAP = 4, SPSW_UE_CAP = 2;
 const SPSW_TIER_W = [0.72, 0.20, 0.06, 0.02]; // regular, elite, super elite, ultra elite
 const SPSW_KEEP = 400; // remembered depths (oldest dropped first)
 let SPSW_FORCE = false, SPSW_GOD = false, FAM_FORCE = -1;
@@ -20957,25 +21077,438 @@ function endSpiderSwarm(g: Game, why: "won" | "died" | "left"): void {
   }
   if (why === "died") { msg(g, "The spider swarm overwhelmed you after " + S.kills + " kills. It will not return to depth " + S.d + ".", "#ff6060"); return; }
   if (why === "left") { msg(g, "You fled the spider swarm. Depth " + S.d + " stays quiet now.", "#c0a0a0"); return; }
-  const B = spSwBonusOf(S.kills);
   SPSW_LAST = { kills: S.kills, spawned: S.spawned, tiers: S.tiers.slice(), dirs: S.dirs.slice(), maxLive: S.maxLive, bonus: null };
-  if (!B) {
-    setBanner(g, "SWARM SURVIVED!", S.kills + " spiders slain \u00b7 the rest flee into the walls", "#ffb070", 8, 4);
-    msg(g, "You survived the spider swarm! " + S.kills + " spiders slain.", "#ffb070");
+  // 2026-12-07: the reward is an event chest dropped on a reachable tile next to the hero (tiers every 100 kills)
+  const c = dropEvChest(g, "spider", S.kills);
+  if (!c) {
+    setBanner(g, "SWARM SURVIVED!", S.kills + " spiders slain \u00b7 below " + EVC_TIERS[0].s + " (" + EVC_TIERS[0].k + ") \u00b7 no chest", "#ffb070", 8, 4);
+    msg(g, "You survived the spider swarm! " + S.kills + " slain - not enough for a chest.", "#ffb070");
     g.sfx("levelup"); saveGame(g, true); return;
   }
-  const d = g.depth, x = g.hero.x, y = g.hero.y;
-  for (let i = 0; i < B.items; i++) giveItem(g, makeItem(d + 1, Math.min(7, Math.max(2, rollRar(1.3, 2, d)))), x, y);
-  for (let i = 0; i < B.gems; i++) giveDroppedGem(g, x, y, d + 1, true);
-  const gd = swarmGoldPay(g, B.goldMul);
-  g.gold += gd;
-  S.bonus = { items: B.items, gold: gd, gems: B.gems };
-  SPSW_LAST.bonus = S.bonus;
-  setBanner(g, "SWARM SURVIVED!", S.kills + " spiders slain \u00b7 " + B.items + " items" + (B.gems ? " + " + B.gems + " gems" : "") + " \u00b7 +" + gd + "g", "#ffb070", 10, 4.5);
-  msg(g, "You survived the spider swarm! " + S.kills + " spiders slain - survivor's cache: " + B.items + " items" + (B.gems ? ", " + B.gems + " gems" : "") + ", +" + gd + " gold.", "#ffb070");
-  g.flash = 0.5; g.flashC = "#ffb070"; g.sfx("levelup");
+  const P = EVC_TIERS[c.tier];
+  S.bonus = { items: 0, gold: 0, gems: 0 };
+  SPSW_LAST.bonus = { chest: true, tier: c.tier, name: P.n, x: c.x, y: c.y };
+  setBanner(g, "SWARM SURVIVED: " + P.n.toUpperCase() + "!", S.kills + " slain \u00b7 a " + P.n + " appears beside you", P.c, 10 + c.tier, 4.5);
+  msg(g, "You survived the spider swarm! " + S.kills + " slain \u2192 " + P.n + " dropped beside you (" + P.blurb + "). Walk into it to open.", P.c);
+  g.flash = 0.5; g.flashC = P.c; g.sfx("levelup");
   saveGame(g, true);
 }
+// ---------- 2026-12-07: Event chests (Spider Swarm + Shrine Swarm reward) ----------
+// When either swarm ends (survived), a chest drops on a reachable floor tile right next to the hero. It is saved with the
+// run (per depth) until opened, re-placed near the hero if its tile ever becomes a wall / cut off, and always marked on the
+// minimap. The chest grows more extravagant every 100 kills; the top tier (500+) is exactly the triple-boss hoard (three act
+// bosses with three overshields each, the same loot fountain as the Resplendent Chest / a natural x1 triple act boss).
+type EvChest = { x: number; y: number; d: number; tier: number; kills: number; src: "spider" | "shrine" };
+type EvcTier = { k: number; n: string; s: string; c: string; bosses: number; ovm: number; bN: number; w: number; blurb: string };
+const EVC_TIERS: EvcTier[] = [
+  { k: 20, n: "Wooden Cache", s: "Wooden", c: "#c89060", bosses: 0, ovm: 0, bN: 1, w: 22, blurb: "2-4 items, Magic+, gold" },
+  { k: 100, n: "Bronze Chest", s: "Bronze", c: "#e09048", bosses: 1, ovm: 0, bN: 1, w: 27, blurb: "one act boss's hoard" },
+  { k: 200, n: "Silver Chest", s: "Silver", c: "#d8e4f4", bosses: 1, ovm: 3, bN: 1, w: 31, blurb: "an act boss with three overshields" },
+  { k: 300, n: "Gold Chest", s: "Gold", c: GOLD, bosses: 2, ovm: 1, bN: 2, w: 35, blurb: "a double act boss hoard" },
+  { k: 400, n: "Mythic Chest", s: "Mythic", c: "#ff60e0", bosses: 2, ovm: 3, bN: 2, w: 40, blurb: "a double act boss with three overshields each" },
+  { k: 500, n: "Resplendent Hoard", s: "Resplendent", c: "#80ffff", bosses: 3, ovm: 3, bN: 3, w: 46, blurb: "a triple act boss with three overshields each" },
+];
+const EVC_KEEP = 12;
+function evcTierOf(kills: number): number { let t = -1; for (let i = 0; i < EVC_TIERS.length; i++) if (kills >= EVC_TIERS[i].k) t = i; return t; }
+function evcRar(tier: number): number { return Math.max(0, Math.min(4, tier)); }
+function evcHere(g: Game): boolean { return !!g && (g.area ?? "dungeon") === "dungeon" && !g.vault && !g.arena && !g.gobCave && g.mode === "play"; }
+function evcList(g: Game): EvChest[] { if (!Array.isArray(g.evc)) g.evc = []; return g.evc; }
+function evcAt(g: Game, x: number, y: number): EvChest | null {
+  if (!evcHere(g)) return null;
+  for (const c of evcList(g)) if (c.d === g.depth && c.x === x && c.y === y) return c;
+  return null;
+}
+function packEvChests(g: Game): number[][] | undefined {
+  const a = Array.isArray(g.evc) ? g.evc : [];
+  return a.length ? a.slice(-EVC_KEEP).map((c: EvChest) => [c.x, c.y, c.d, c.tier, c.kills, c.src === "spider" ? 1 : 0]) : undefined;
+}
+function unpackEvChests(raw: unknown): EvChest[] {
+  const out: EvChest[] = [];
+  if (!Array.isArray(raw)) return out;
+  for (const r of raw) {
+    if (!Array.isArray(r) || r.length < 5) continue;
+    const [x, y, d, tier, kills, sp] = r.map((v: unknown) => Math.floor(Number(v)));
+    if (![x, y, d, tier, kills].every((v) => isFinite(v)) || x < 0 || y < 0 || x > 400 || y > 400 || d < 1 || tier < 0 || tier >= EVC_TIERS.length) continue;
+    out.push({ x, y, d, tier, kills: Math.max(0, kills), src: sp === 1 ? "spider" : "shrine" });
+  }
+  return out.slice(-EVC_KEEP);
+}
+// A tile the hero can walk to and step into: plain floor, reachable from the hero, not a wall/hazard/stairs/portal/chest/
+// merchant/shrine/artifact pocket, and not the hero's own tile (the chest opens when the hero walks into it).
+function evcSpotOk(g: Game, x: number, y: number, reach: Uint8Array, strict: boolean): boolean {
+  if (!inb(x, y) || isOuterBarrier(x, y)) return false;
+  const k = y * MW + x;
+  if (g.map[k] !== 1 || !reach[k] || hzSolid(g, x, y) || hzBlocksHero(g, x, y)) return false;
+  if (g.hero && g.hero.x === x && g.hero.y === y) return false;
+  if (chestAt(g, x, y) || portalAt(g, x, y) || merchAt(g, x, y) || shrineHit(g, x, y) || campBlocked(g, x, y)) return false;
+  if (g.trader && g.trader.x === x && g.trader.y === y) return false;
+  if (g.artCave && (artInBlock(g, x, y) || (g.artCave.cx === x && g.artCave.cy === y))) return false;
+  for (const c of evcList(g)) if (c.d === g.depth && c.x === x && c.y === y) return false;
+  if (strict) {
+    if (hzAt(g, x, y) || enemyAt(g, x, y)) return false;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const t = inb(x + dx, y + dy) ? g.map[(y + dy) * MW + x + dx] : 0; if (t === 2 || t === TILE_UP) return false; }
+  }
+  return true;
+}
+// Same idea as the camp-portal guarantee: near the anchor (the hero), then anywhere reachable, closest first.
+function evcPlace(g: Game, ax: number, ay: number): { x: number; y: number } | null {
+  const reach = reachFromHero(g);
+  for (const strict of [true, false]) {
+    for (let r = 1; r <= 10; r++) {
+      let best: { x: number; y: number } | null = null, bd = 1e9;
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        const x = ax + dx, y = ay + dy;
+        if (!evcSpotOk(g, x, y, reach, strict)) continue;
+        const dd = Math.abs(x - g.hero.x) + Math.abs(y - g.hero.y) + (Math.abs(dx) + Math.abs(dy)) * 0.01;
+        if (dd < bd) { bd = dd; best = { x, y }; }
+      }
+      if (best) return best;
+    }
+  }
+  let best: { x: number; y: number } | null = null, bd = 1e9;
+  for (let y = 1; y < MH - 1; y++) for (let x = 1; x < MW - 1; x++) {
+    if (!evcSpotOk(g, x, y, reach, false)) continue;
+    const dd = Math.abs(x - g.hero.x) + Math.abs(y - g.hero.y);
+    if (dd < bd) { bd = dd; best = { x, y }; }
+  }
+  return best;
+}
+function evcGood(g: Game, c: EvChest): boolean {
+  if (c.d !== g.depth) return true;
+  const k = c.y * MW + c.x;
+  if (!inb(c.x, c.y) || g.map[k] === 0 || hzSolid(g, c.x, c.y) || hzBlocksHero(g, c.x, c.y)) return false;
+  if (chestAt(g, c.x, c.y) || portalAt(g, c.x, c.y) || shrineHit(g, c.x, c.y)) return false;
+  return reachFromHero(g)[k] === 1;
+}
+function dropEvChest(g: Game, src: "spider" | "shrine", kills: number): EvChest | null {
+  const tier = evcTierOf(kills);
+  if (tier < 0) return null;
+  const at = evcPlace(g, g.hero.x, g.hero.y);
+  if (!at) { // nowhere to stand it (should never happen): pay the chest out on the spot so nothing is lost
+    const c0: EvChest = { x: g.hero.x, y: g.hero.y, d: g.depth, tier, kills, src };
+    openEvChest(g, c0, true);
+    return c0;
+  }
+  const c: EvChest = { x: at.x, y: at.y, d: g.depth, tier, kills, src };
+  const L = evcList(g); L.push(c); if (L.length > EVC_KEEP) g.evc = L.slice(-EVC_KEEP);
+  const P = EVC_TIERS[tier];
+  burst(g, c.x * TS + 12, c.y * TS + 12, 30 + tier * 18, [P.c, "#ffffff", GOLD], 70 + tier * 20, 40);
+  fxAdd(g, "ring", c.x * TS + 12, c.y * TS + 12, 0, 0, 0.6, P.c, "#ffffff", 20 + tier * 8);
+  g.shake = Math.max(g.shake, 3 + tier);
+  return c;
+}
+// The act-boss loot fountain for `bosses` act bosses of this depth, each with `ovm` overshields in a pack of `bN`
+// (x1 power). bosses=3, ovm=3, bN=3 is the triple-boss hoard (the Resplendent Chest uses exactly this).
+// Runs under the player's loot-quantity bonus exactly like a real boss kill (kill() sets LOOT_Q the same way).
+function bossHoardAt(g: Game, x: number, y: number, bosses: number, ovm: number, bN: number): void {
+  const prevQ = LOOT_Q;
+  LOOT_Q = lootBonusMult(g);
+  try {
+    for (let i = 0; i < bosses; i++) {
+      const e = mkEnemy(g, x, y, 2);
+      e.act = actOf(g.depth); e.ovm = ovm; e.ovn = 0; e.ovhp = 0; e.bN = bN; e.hp = 0; e.x = x; e.y = y; e.ax = x; e.ay = y;
+      fountainActLoot(g, e, false, 1);
+    }
+  } finally { LOOT_Q = prevQ; }
+}
+const EVC_OPEN = { t: 0, tier: 0 };
+function openEvChest(g: Game, c: EvChest, direct = false): { items: number; gold: number; gems: number } {
+  if (Array.isArray(g.evc)) g.evc = g.evc.filter((o: EvChest) => o !== c);
+  const P = EVC_TIERS[Math.max(0, Math.min(EVC_TIERS.length - 1, c.tier))];
+  const d0 = g.drops.length, b0 = g.bag.length, gold0 = g.gold, gems0 = (g.gems ?? 0), gb0 = ensureGemBag(g).length;
+  const d = g.depth, x = c.x, y = c.y;
+  if (P.bosses > 0) bossHoardAt(g, x, y, P.bosses, P.ovm, P.bN);
+  else {
+    const prevQ = LOOT_Q; LOOT_Q = lootBonusMult(g);
+    let n = 0; try { n = lootQN(Math.min(4, 2 + Math.floor(c.kills / 40))); } finally { LOOT_Q = prevQ; }
+    for (let i = 0; i < n; i++) giveItem(g, makeItem(d + 1, Math.min(7, Math.max(1, rollRar(1.3, 1, d)))), x, y);
+    if (c.kills >= 60) giveDroppedGem(g, x, y, d + 1, true);
+    const gd = swarmGoldPay(g, 4 + Math.min(12, c.kills * 0.1));
+    g.gold += gd; floatTxt(g, x, y - 0.5, "+" + gd + "g", GOLD);
+  }
+  const items = g.drops.slice(d0).filter((q: Drop) => q.item).length + Math.max(0, g.bag.length - b0);
+  const gems = Math.max(0, ensureGemBag(g).length - gb0) + Math.max(0, (g.gems ?? 0) - gems0);
+  EVC_OPEN.t = 2.2; EVC_OPEN.tier = c.tier;
+  setBanner(g, P.n.toUpperCase() + " OPENED!", c.kills + " kills \u00b7 " + items + " treasures \u00b7 +" + (g.gold - gold0) + "g", P.c, 10 + c.tier, 4.5);
+  msg(g, "The " + P.n + " bursts open (" + c.kills + " kills): " + items + " items, +" + (g.gold - gold0) + " gold" + (P.bosses ? " - " + P.blurb + "." : "."), P.c);
+  g.flash = 0.4 + 0.08 * c.tier; g.flashC = P.c; g.shake = Math.max(g.shake, 3 + c.tier);
+  burst(g, x * TS + 12, y * TS + 12, 40 + c.tier * 25, [P.c, "#ffffff", GOLD, "#fff0a0"], 90 + c.tier * 20, 50);
+  g.sfx("chest", evcRar(c.tier)); if (c.tier >= 3) g.sfx("sparkle");
+  if (!direct) saveGame(g, true);
+  return { items, gold: g.gold - gold0, gems };
+}
+// Per-tick / on-load guarantee: a chest on this floor whose tile is now a wall, a hazard, a portal or cut off is moved next to the hero.
+function evcSafetyNet(g: Game, quiet = false): number {
+  if (!evcHere(g) || !Array.isArray(g.evc) || !g.evc.length || !g.map || g.map.length !== MW * MH) return 0;
+  let n = 0;
+  for (const c of g.evc) {
+    if (c.d !== g.depth || evcGood(g, c)) continue;
+    const at = evcPlace(g, g.hero.x, g.hero.y);
+    if (!at) continue;
+    c.x = at.x; c.y = at.y; n++;
+  }
+  if (n && !quiet) { msg(g, "Your event chest was moved next to you.", "#ffd080"); saveGame(g, true); }
+  return n;
+}
+function drawEvChests(ctx: CanvasRenderingContext2D, g: Game, camX: number, camY: number, t: number): void {
+  if (!evcHere(g) || !Array.isArray(g.evc)) return;
+  const h = g.hero;
+  for (const c of g.evc) {
+    if (c.d !== g.depth || !inb(c.x, c.y)) continue;
+    const k = c.y * MW + c.x;
+    if (!g.vis[k] && !g.seen[k]) continue;
+    const T = Math.max(0, Math.min(EVC_TIERS.length - 1, c.tier)), P = EVC_TIERS[T], rar = evcRar(T);
+    const cx = c.x * TS - camX + 12, cy = c.y * TS - camY + 12, w = P.w, seed = (c.x * 7 + c.y * 13) % 17;
+    const calm = reducedFx(), pulse = calm ? 0.8 : 0.6 + 0.4 * Math.sin(t * (2 + T * 0.6) + seed);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    // tier 2+: a light column; tier 3+: rotating ground rays; tier 4+: orbiting motes; tier 5: prismatic halo + crown
+    if (T >= 2) { ctx.globalAlpha = (0.18 + 0.05 * T) * pulse; ctx.fillStyle = P.c; ctx.fillRect(cx - 3 - T, cy - 70 - T * 14, 6 + T * 2, 70 + T * 14); }
+    if (T >= 3 && !calm) {
+      const n = 6 + (T - 3) * 3;
+      for (let i = 0; i < n; i++) {
+        const an = t * 0.8 + i * (6.2832 / n), L = w * (0.9 + 0.25 * Math.sin(t * 3 + i));
+        ctx.globalAlpha = 0.18 * pulse; ctx.strokeStyle = T >= 5 ? "hsl(" + Math.floor((t * 90 + i * 40) % 360) + ",100%,70%)" : P.c; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(an) * L, cy + Math.sin(an) * L * 0.55); ctx.stroke();
+      }
+    }
+    ctx.restore();
+    chestAuraFx(ctx, cx, cy, w, rar, t, seed);
+    if (T >= 4 && !calm) {
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      const n = T >= 5 ? 10 : 6;
+      for (let i = 0; i < n; i++) {
+        const an = t * 1.6 + i * (6.2832 / n);
+        ctx.globalAlpha = 0.9; ctx.fillStyle = T >= 5 ? "hsl(" + Math.floor((t * 120 + i * 36) % 360) + ",100%,70%)" : (i % 2 ? "#ffffff" : P.c);
+        ctx.fillRect(Math.round(cx + Math.cos(an) * w * 0.62) - 1, Math.round(cy - 2 + Math.sin(an) * w * 0.3) - 1, 2, 2);
+      }
+      ctx.restore();
+    }
+    if (T >= 5) {
+      ctx.save(); ctx.globalAlpha = 0.55 + 0.35 * pulse; ctx.lineWidth = 2;
+      ctx.strokeStyle = "hsl(" + Math.floor((t * 80) % 360) + ",100%,72%)";
+      ctx.beginPath(); ctx.ellipse(cx, cy + w * 0.3, w * 0.7, w * 0.22, 0, 0, 6.2832); ctx.stroke();
+      ctx.restore();
+    }
+    drawChestSized(ctx, cx, cy - (w - 24) * 0.35, w, rar, false, t);
+    if (T >= 5) { // golden crown on the lid
+      const yy = Math.round(cy - (w - 24) * 0.35 - w / 2 - 3), xx = Math.round(cx);
+      ctx.fillStyle = GOLD; ctx.fillRect(xx - 8, yy + 2, 16, 4); ctx.fillRect(xx - 8, yy - 2, 3, 4); ctx.fillRect(xx - 1, yy - 4, 3, 6); ctx.fillRect(xx + 5, yy - 2, 3, 4);
+      ctx.fillStyle = "#ff4060"; ctx.fillRect(xx, yy + 3, 1, 2); ctx.fillStyle = "#40e0ff"; ctx.fillRect(xx - 5, yy + 3, 1, 2); ctx.fillRect(xx + 5, yy + 3, 1, 2);
+    } else if (T >= 1) { // gilded corner studs, more with each tier
+      const x0 = Math.round(cx - w / 2), y0 = Math.round(cy - (w - 24) * 0.35 - w / 2);
+      ctx.fillStyle = P.c;
+      for (let i = 0; i < T; i++) { ctx.fillRect(x0 + 3 + i * 3, y0 + w - 6, 2, 2); ctx.fillRect(x0 + w - 5 - i * 3, y0 + w - 6, 2, 2); }
+    }
+    const near = Math.abs(c.x - h.x) + Math.abs(c.y - h.y) <= 3;
+    if (near || T >= 3) {
+      const ly = cy - (w - 24) * 0.35 - w / 2 - (T >= 5 ? 10 : 4);
+      ctx.save(); ctx.font = "bold 6px monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#000000"; ctx.fillText(P.n.toUpperCase(), cx + 1, ly + 1); ctx.fillStyle = P.c; ctx.fillText(P.n.toUpperCase(), cx, ly);
+      ctx.restore();
+    }
+  }
+}
+// ---- 2026-12-07 test hooks: event chests + cave (arena) bosses. Test-only, throwaway games; nothing is saved or uploaded. ----
+function evcTestGame(depth: number, nPris = 0): Game {
+  const g = bpGame(nPris, depth);
+  genFloor(g);
+  g.autoEq = false; g.autoCombine = false; g.bag = []; g.drops = []; g.evc = [];
+  return g;
+}
+function evcRoomGame(depth: number, nPris = 0): Game { // open room, hero in the middle: deterministic placement checks
+  const g = evcTestGame(depth, nPris);
+  g.en = []; g.chests = []; g.shrine = null; g.portal = null; g.secret = null; g.gobPort = null; g.xps = []; g.artCave = null;
+  moveCarveRoom(g, 22, 22, 12);
+  g.hero.x = g.hero.ax = 22; g.hero.y = g.hero.ay = 22; computeVis(g);
+  return g;
+}
+function evcLootOf(g: Game, fn: () => void): { items: number; gold: number; gems: number; drops: number } {
+  g.bag = []; g.drops = []; const gb = ensureGemBag(g); gb.length = 0;
+  const gold0 = g.gold, gems0 = g.gems ?? 0, eq0 = JSON.stringify(g.eq);
+  fn();
+  g.eq = JSON.parse(eq0); // an auto-socketed gem (e.g. gold find) must not change the next sample's gold
+  const items = g.drops.filter((q: Drop) => q.item && !isGem(q.item)).length + g.bag.filter((it: Item) => !isGem(it)).length;
+  const gems = g.drops.filter((q: Drop) => q.item && isGem(q.item)).length + ensureGemBag(g).length + g.bag.filter((it: Item) => isGem(it)).length + ((g.gems ?? 0) - gems0);
+  return { items, gold: g.gold - gold0, gems, drops: g.drops.length };
+}
+function evcCaveReport(g: Game): Record<string, unknown> {
+  const bs = g.en.filter((e: En) => e.hp > 0 && isBossFoe(e));
+  const p = g.portal, cells = portalCells(p), reach = reachFromHero(g);
+  return {
+    area: g.area ?? "dungeon", depth: g.depth, actCleared: g.actCleared ?? 0,
+    bosses: bs.map((e: En) => ({ act: e.act ?? 0, abt: e.abt ?? null, cb: e.cb ?? 0, cls: e.cls, bN: e.bN ?? 1, packId: e.packId ?? null, ovm: e.ovm ?? 0, ovn: e.ovn ?? 0, pm: e.pm ?? null, mhp: e.mhp, hp: e.hp, mshd: e.mshd ?? 0, atk: e.atk, def: e.def, name: e.name, drawPx: e.act ? ACT_BOSS_PX * ACT_BOSS_SC : e.cls === 2 ? 36 : 24 })),
+    live: arenaBossesLive(g),
+    portal: p ? { x: p.x, y: p.y, kind: p.kind ?? null } : null,
+    portalOnFloor: cells.length > 0 && cells.every((t) => inb(t.x, t.y) && g.map[t.y * MW + t.x] !== 0),
+    portalReachable: cells.length > 0 && cells.some((t) => inb(t.x, t.y) && reach[t.y * MW + t.x] === 1),
+    portalLabel: p ? portalLabelFor(g, p) : "",
+    exitMarked: g.area === "arena" && !!p && arenaBossesLive(g) === 0, // the minimap draws the gold ring + EXIT label and the edge arrow under exactly this condition
+    banner: g.banner ? g.banner.txt : "",
+  };
+}
+try {
+  (window as unknown as { __ED16_EVC?: object }).__ED16_EVC = {
+    tiers: (): Record<string, unknown> => ({ tiers: EVC_TIERS, rates: { SWARM_SEC, SWARM_RATE, SWARM_BURST, SWARM_CAP, SPSW_SEC, SPSW_RATE, SPSW_BURST, SPSW_CAP, SPSW_MAX_TOTAL }, sizes: { act: ACT_BOSS_PX * ACT_BOSS_SC, mini: 36 } }),
+    tierOf: (list: number[]): number[] => list.map((k: number) => evcTierOf(k)),
+    hud: (k: number): Record<string, unknown> => swarmHudBits(k),
+    // mean loot of n chest opens of one tier at one depth
+    // fresh test game per sample: anything a drop changes (a socketed gem, a necklace, first-Prismatic state) must not leak into the next sample
+    chestStats: (depth: number, tier: number, n: number): Record<string, unknown> => withSaveTest(() => {
+      const kills = EVC_TIERS[tier].k + 10;
+      let it = 0, go = 0, ge = 0; const gl: number[] = [];
+      for (let i = 0; i < n; i++) { const g = evcRoomGame(depth, 1); const r = evcLootOf(g, () => { openEvChest(g, { x: 23, y: 22, d: g.depth, tier, kills, src: "spider" }, true); }); it += r.items; go += r.gold; ge += r.gems; gl.push(r.gold); }
+      gl.sort((a: number, b: number) => a - b);
+      return { depth, tier, n, items: it / n, gold: go / n, goldMed: gl[gl.length >> 1], gems: ge / n };
+    }),
+    // mean loot of n natural triple act bosses (three copies, three overshields each, x1 power) killed through kill()
+    tripleStats: (depth: number, n: number): Record<string, unknown> => withSaveTest(() => {
+      let it = 0, go = 0, ge = 0, packs = 0; const gl: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const g = evcRoomGame(depth, 1);
+        g.en = [];
+        const b0 = mkActBoss(g, 25, 22); b0.packId = b0.id; g.en.push(b0);
+        g.en.push(cloneBoss(g, b0, 25, 24)); g.en.push(cloneBoss(g, b0, 25, 20));
+        for (const e of g.en) { e.packId = b0.packId; e.bN = 3; applyOvershields(g, e, 3); e.ovn = 0; e.pm = undefined; }
+        const r = evcLootOf(g, () => { for (const e of g.en.slice()) { e.hp = 0; kill(g, e); } g.en = g.en.filter((e: En) => e.hp > 0); });
+        it += r.items; go += r.gold; ge += r.gems; packs++; gl.push(r.gold);
+      }
+      gl.sort((a: number, b: number) => a - b);
+      return { depth, n: packs, items: it / n, gold: go / n, goldMed: gl[gl.length >> 1], gems: ge / n };
+    }),
+    resplendentStats: (depth: number, n: number): Record<string, unknown> => withSaveTest(() => {
+      let it = 0, go = 0;
+      for (let i = 0; i < n; i++) { const g = evcRoomGame(depth, 1); const r = evcLootOf(g, () => { g.artCave = { dx: 23, dy: 22, cx: 23, cy: 22, ox: 23, oy: 22, sx: 1, sy: 0, open: 1, rc: 1 } as ArtCave; openResplendent(g); }); it += r.items; go += r.gold; g.artCave = null; }
+      return { depth, n, items: it / n, gold: go / n };
+    }),
+    // event end -> chest: spider ("won") or shrine (survived) with a given kill count, on a real generated floor
+    endEvent: (src: "spider" | "shrine", kills: number, depth = 77, seed = 0): Record<string, unknown> => withSaveTest(() => {
+      const g = evcTestGame(depth); for (let i = 0; i < seed; i++) genFloor(g);
+      g.evc = [];
+      if (src === "spider") { g.spSw = { d: g.depth, on: 1, arm: 0, t: 0, kills, acc: 0, spawned: kills, pool: [], sec: 0, dirs: [0, 0, 0, 0, 0, 0, 0, 0], tiers: [0, 0, 0, 0], maxLive: 0 }; endSpiderSwarm(g, "won"); }
+      else { if (!g.shrine) g.shrine = { x: g.hero.x + 3, y: g.hero.y, used: 1 }; g.swarm = { t: 0, kills, acc: 0, spawned: kills, pool: [] }; endSwarm(g, false); }
+      const c = (g.evc || [])[0] || null, reach = reachFromHero(g);
+      SAVE_TEST_G = g;
+      return { ok: true, kills, chest: c, n: (g.evc || []).length, banner: g.banner ? g.banner.txt : "", hero: [g.hero.x, g.hero.y],
+        onFloor: !!c && g.map[c.y * MW + c.x] === 1, reachable: !!c && reach[c.y * MW + c.x] === 1, notHero: !!c && !(c.x === g.hero.x && c.y === g.hero.y),
+        dist: c ? Math.max(Math.abs(c.x - g.hero.x), Math.abs(c.y - g.hero.y)) : -1, good: !!c && evcGood(g, c),
+        clean: !!c && !chestAt(g, c.x, c.y) && !portalAt(g, c.x, c.y) && !shrineHit(g, c.x, c.y) && !hzSolid(g, c.x, c.y) };
+    }),
+    // died / fled: no chest
+    endEventBad: (src: "spider" | "shrine", why: string): Record<string, unknown> => withSaveTest(() => {
+      const g = evcTestGame(77); g.evc = [];
+      if (src === "spider") { g.spSw = { d: g.depth, on: 1, arm: 0, t: 0, kills: 450, acc: 0, spawned: 450, pool: [], sec: 0, dirs: [0, 0, 0, 0, 0, 0, 0, 0], tiers: [0, 0, 0, 0], maxLive: 0 }; endSpiderSwarm(g, why as "died" | "left"); }
+      else { g.shrine = { x: g.hero.x + 3, y: g.hero.y, used: 1 }; g.swarm = { t: 0, kills: 450, acc: 0, spawned: 450, pool: [] }; endSwarm(g, true); }
+      return { n: (g.evc || []).length };
+    }),
+    // kills of non-event foes while an event runs count toward its tier
+    countKills: (src: "spider" | "shrine"): Record<string, unknown> => withSaveTest(() => {
+      const g = evcRoomGame(77);
+      if (src === "spider") g.spSw = { d: g.depth, on: 1, arm: 0, t: 30, kills: 0, acc: 0, spawned: 0, pool: [], sec: 0, dirs: [0, 0, 0, 0, 0, 0, 0, 0], tiers: [0, 0, 0, 0], maxLive: 0 };
+      else { g.shrine = { x: 30, y: 30, used: 1 }; g.swarm = { t: 30, kills: 0, acc: 0, spawned: 0, pool: [] }; }
+      const a = mkEnemy(g, 24, 22, 0); g.en.push(a); a.hp = 0; kill(g, a);
+      const b = mkEnemy(g, 24, 23, 0); b.sw = 1; b.ssw = 1; g.en.push(b); b.hp = 0; kill(g, b);
+      const k = src === "spider" ? (g.spSw ? g.spSw.kills : -1) : (g.swarm ? g.swarm.kills : -1);
+      g.spSw = null; g.swarm = null;
+      return { kills: k };
+    }),
+    // many real floors: a chest dropped where the hero stands is always on a reachable floor tile next to them
+    placeMany: (n: number, depth = 60): Record<string, unknown> => withSaveTest(() => {
+      const g = evcTestGame(depth);
+      let bad = 0, far = 0, maxD = 0; const fails: unknown[] = [];
+      for (let i = 0; i < n; i++) {
+        g.depth = depth + (i % 40) * 3 + (((depth + (i % 40) * 3) % 5 === 0) ? 1 : 0); genFloor(g); g.evc = [];
+        const reach = reachFromHero(g), cand: number[] = [];
+        for (let k = 0; k < MW * MH; k++) if (reach[k] && g.map[k] === 1) cand.push(k);
+        const k0 = cand[(i * 7919) % cand.length]; g.hero.x = g.hero.ax = k0 % MW; g.hero.y = g.hero.ay = (k0 / MW) | 0;
+        const c = dropEvChest(g, i % 2 ? "spider" : "shrine", 100 + (i % 5) * 100);
+        const r2 = reachFromHero(g);
+        const ok = !!c && g.map[c.y * MW + c.x] === 1 && r2[c.y * MW + c.x] === 1 && !(c.x === g.hero.x && c.y === g.hero.y) && !chestAt(g, c.x, c.y) && !portalAt(g, c.x, c.y) && !shrineHit(g, c.x, c.y) && !hzSolid(g, c.x, c.y) && !hzBlocksHero(g, c.x, c.y) && (g.evc || []).includes(c);
+        if (!ok) { bad++; if (fails.length < 3) fails.push({ d: g.depth, c, hero: [g.hero.x, g.hero.y] }); }
+        const dd = c ? Math.max(Math.abs(c.x - g.hero.x), Math.abs(c.y - g.hero.y)) : 99; if (dd > 3) far++; maxD = Math.max(maxD, dd);
+      }
+      return { n, bad, far, maxD, fails };
+    }),
+    // hero boxed in by walls except one corridor tile -> chest still lands on a reachable tile
+    placeBoxed: (): Record<string, unknown> => withSaveTest(() => {
+      const g = evcRoomGame(77);
+      for (let y = 18; y <= 26; y++) for (let x = 18; x <= 26; x++) g.map[y * MW + x] = 0;
+      g.map[22 * MW + 22] = 1; g.map[22 * MW + 23] = 0; g.map[23 * MW + 22] = 1; g.map[24 * MW + 22] = 1; g.map[25 * MW + 22] = 1; g.map[26 * MW + 22] = 1;
+      g.map[21 * MW + 21] = 1; g.map[21 * MW + 23] = 1; // diagonal floor pockets right next to the hero, walled off (unreachable): must be skipped
+      const c = dropEvChest(g, "spider", 333);
+      const r = reachFromHero(g);
+      return { chest: c, reachable: !!c && r[c.y * MW + c.x] === 1, onFloor: !!c && g.map[c.y * MW + c.x] === 1 };
+    }),
+    // chest tile becomes a wall / cut off -> safety net moves it next to the hero; save round trip keeps it
+    netAndSave: (): Record<string, unknown> => withSaveTest(() => {
+      const g = evcRoomGame(77);
+      const c = dropEvChest(g, "shrine", 420)!;
+      const before = { x: c.x, y: c.y };
+      g.map[c.y * MW + c.x] = 0;
+      const moved = evcSafetyNet(g, true);
+      const r = reachFromHero(g);
+      const after = { x: c.x, y: c.y, reachable: r[c.y * MW + c.x] === 1, floor: g.map[c.y * MW + c.x] === 1 };
+      const code = makeCode(g); const g2 = decodeCode(code, null);
+      const kept = g2 ? (g2.evc || []).map((q: EvChest) => [q.x, q.y, q.d, q.tier, q.kills, q.src]) : null;
+      // the load-time safety net may re-place the chest if its saved tile is not usable on the reloaded floor
+      const keptGood = !!(g2 && g2.evc && g2.evc.length === 1 && evcGood(g2, g2.evc[0]));
+      const wantGoodInG2 = !!(g2 && evcGood(g2, { ...c }));
+      return { before, moved, after, kept, keptGood, wantGoodInG2, want: [c.x, c.y, c.d, c.tier, c.kills, c.src] };
+    }),
+    // walking into the chest through the real input handler opens it (drops land, chest gone)
+    walkOpen: (tier: number): Record<string, unknown> => withSaveTest(() => {
+      const g = evcRoomGame(77);
+      g.evc = [{ x: 23, y: 22, d: g.depth, tier, kills: EVC_TIERS[tier].k, src: "spider" }];
+      g.rt = false; g.paused = false; g.pcd = 0; g.acd = 0;
+      const d0 = g.drops.length, gold0 = g.gold;
+      act(g, 1, 0);
+      return { left: (g.evc || []).length, drops: g.drops.length - d0, bag: g.bag.length, gold: g.gold - gold0, hero: [g.hero.x, g.hero.y], banner: g.banner ? g.banner.txt : "" };
+    }),
+    // ---- cave (secret arena) bosses ----
+    arena: (depth = 57, nPris = 0): Record<string, unknown> => withSaveTest(() => {
+      const g = bpGame(nPris, depth); genFloor(g); g.en = []; g.banner = null;
+      const cleared0 = g.actCleared ?? 0;
+      enterSecretArena(g);
+      const rep = evcCaveReport(g);
+      const ref = mkActBoss(g, 1, 1); // a natural act boss of this depth, for parity
+      SAVE_TEST_G = g;
+      return { ...rep, cleared0, ref: { mhp: ref.mhp, mshd: ref.mshd ?? 0, def: ref.def, act: ref.act, abt: ref.abt, drawPx: ACT_BOSS_PX * ACT_BOSS_SC } };
+    }),
+    arenaKill: (mode = "kill"): Record<string, unknown> => withSaveTest(() => {
+      const g = SAVE_TEST_G; if (!g) return { ok: false };
+      const r = evcLootOf(g, () => { for (const b of g.en.filter((e: En) => e.hp > 0 && isBossFoe(e))) { b.hp = 0; if (mode === "kill") kill(g, b); } g.en = g.en.filter((e: En) => e.hp > 0); });
+      if (mode !== "kill") arenaExitSafetyNet(g);
+      return { ...evcCaveReport(g), loot: r };
+    }),
+    arenaStage: (op: string): Record<string, unknown> => withSaveTest(() => {
+      const g = SAVE_TEST_G; if (!g) return { ok: false };
+      if (op === "dropPortal") g.portal = null;
+      else if (op === "wallPortal") { if (g.portal) for (const t of portalCells(g.portal)) g.map[t.y * MW + t.x] = 0; }
+      else if (op === "tick") arenaExitSafetyNet(g);
+      else if (op === "reload") { const g2 = decodeCode(makeCode(g), null); if (g2) { SAVE_TEST_G = g2; return evcCaveReport(g2); } }
+      return evcCaveReport(g);
+    }),
+    // an arena saved by an older build (mini-boss-sized bosses) is upgraded on load / tick
+    arenaLegacy: (depth = 57): Record<string, unknown> => withSaveTest(() => {
+      const g = bpGame(5, depth); genFloor(g); g.en = [];
+      enterSecretArena(g);
+      const pid = g.en.find((e: En) => isBossFoe(e))?.packId;
+      const old: En[] = [];
+      g.en = g.en.filter((e: En) => !isBossFoe(e));
+      for (const [x, y] of [[26, 18], [28, 22], [26, 26]]) { const b = mkEnemy(g, x, y, 2, { full: true }); b.packId = pid; b.awake = true; applyOvershields(g, b, 3); b.bN = 3; old.push(b); g.en.push(b); }
+      rollBossPower(g, old, true);
+      old[0].hp = Math.round(old[0].mhp * 0.5); old[1].ovn = 1;
+      const pre = old.map((e: En) => ({ act: e.act ?? 0, pm: e.pm ?? null, frac: e.hp / e.mhp, ovn: e.ovn }));
+      const g2 = decodeCode(makeCode(g), null);
+      if (!g2) return { ok: false };
+      upgradeCaveBosses(g2);
+      SAVE_TEST_G = g2;
+      const post = g2.en.filter((e: En) => e.hp > 0 && isBossFoe(e)).map((e: En) => ({ act: e.act ?? 0, abt: e.abt ?? null, pm: e.pm ?? null, frac: +(e.hp / e.mhp).toFixed(3), ovn: e.ovn, ovm: e.ovm, bN: e.bN, cb: e.cb ?? 0 }));
+      return { ok: true, area: g2.area, pre, post };
+    }),
+  };
+} catch { /* test hooks are optional */ }
 let SPSW_LAST: Record<string, unknown> | null = null;
 function drawSpSwHud(ctx: CanvasRenderingContext2D, g: Game, t: number): void {
   const S = g.spSw; if (!S || !S.on || g.depth !== S.d) return;
@@ -20988,8 +21521,11 @@ function drawSpSwHud(ctx: CanvasRenderingContext2D, g: Game, t: number): void {
   ctx.fillText("SPIDER SWARM", VW / 2, HUD + 33);
   ctx.font = "bold 13px monospace"; ctx.fillStyle = secs <= 10 ? "#ff6060" : "#ffffff";
   ctx.fillText(Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0"), VW / 2 - 38, HUD + 46);
+  const sb = swarmHudBits(S.kills), sti = evcTierOf(S.kills);
   ctx.font = "bold 9px monospace"; ctx.fillStyle = "#ffd040";
-  ctx.fillText(S.kills + " SLAIN", VW / 2 + 34, HUD + 46);
+  ctx.fillText(S.kills + " SLAIN", VW / 2 + 34, HUD + 43);
+  ctx.font = "6px monospace"; ctx.fillStyle = sti >= 0 ? EVC_TIERS[sti].c : "#c0a0a0";
+  ctx.fillText(sb.line, VW / 2 + 34, HUD + 52);
   ctx.fillStyle = "#ff5030"; ctx.fillRect(VW / 2 - 74, HUD + 56, Math.max(0, 148 * S.t / SPSW_SEC), 2);
   ctx.restore();
 }
@@ -21392,11 +21928,7 @@ function openResplendent(g: Game): number {
   const a = g.artCave; if (!a || a.taken) return 0;
   a.taken = 1;
   const d0 = g.drops.length, gold0 = g.gold;
-  for (let i = 0; i < 3; i++) {
-    const e = mkEnemy(g, a.cx, a.cy, 2);
-    e.act = actOf(g.depth); e.ovm = 3; e.ovn = 0; e.ovhp = 0; e.bN = 3; e.hp = 0; e.ax = a.cx; e.ay = a.cy;
-    fountainActLoot(g, e, false, 1);
-  }
+  bossHoardAt(g, a.cx, a.cy, 3, 3, 3); // the triple-boss hoard (shared with the top event-chest tier)
   const items = g.drops.slice(d0).filter((d: Drop) => d.item).length;
   RESP_OPEN.t = 2.5;
   setBanner(g, "RESPLENDENT CHEST OPENED!", items + " treasures \u00b7 +" + (g.gold - gold0) + "g \u00b7 a triple act-boss hoard", GOLD, 9, 5);
@@ -22951,6 +23483,8 @@ function act(g: Game, dx: number, dy: number): void {
   if (enemyAt(g, nx, ny)) { h.bump = 0.8; h.bdx = dx; h.bdy = dy; return; }
   const ch = chestAt(g, nx, ny);
   if (ch) { h.bump = 1; h.bdx = dx; h.bdy = dy; openChest(g, ch); endTurn(g); return; }
+  const evc = evcAt(g, nx, ny);
+  if (evc) { h.bump = 1; h.bdx = dx; h.bdy = dy; openEvChest(g, evc); endTurn(g); g.notify(); return; }
   if (g.merchant && g.merchant.x === nx && g.merchant.y === ny) { h.bump = 0.6; h.bdx = dx; h.bdy = dy; g.shopOpen = true; g.sfx("chest"); msg(g, "Chest Merchant: \"A chest for every kind of gear. Each holds one item.\"", "#ffd080"); g.notify(); return; }
   if (g.stashAt && g.stashAt.x === nx && g.stashAt.y === ny) { h.bump = 0.6; h.bdx = dx; h.bdy = dy; openStash(g); return; }
   if (g.restAt && g.restAt.x === nx && g.restAt.y === ny) { h.bump = 0.6; h.bdx = dx; h.bdy = dy; restAtCamp(g); return; }
@@ -28800,14 +29334,14 @@ export default function App() {
       RC[7] = "hsl(" + Math.floor((g.time * 140) % 360) + ",100%,62%)";
       g.toast = Math.max(0, g.toast - dt);
       if (g.lootToast) g.lootToast = Math.max(0, g.lootToast - dt);
-      if (g.mode !== "title" && !(typeof document !== "undefined" && document.hidden)) mineTick(g, Date.now());
+      if (g.mode !== "title" && !(typeof document !== "undefined" && document.hidden)) mineTick(g, clockNow());
       const paused = invRef.current || g.shopOpen || g.stashOpen || g.gambOpen || g.mineOpen || quitRef.current || pauseRef.current || (typeof document !== "undefined" && document.hidden);
       FRAME_VDT = (g.mode !== "title" && !paused) ? dt : 0;
       if (g.para) dt *= paraTick(g, paused ? 0 : dt); // Paramount: real-time timeline, slowed game time until detonation
       mrTick(g, paused ? 0 : dt);
       if (g.mode === "play" && !paused) { g.saveT += dt; if (g.saveT >= 60) saveGame(g); }
       if (g.mode === "play" && !paused) { gobTick(g, dt); g.rt = true; rtUpdate(g, dt); portalFxTick(g, dt); }
-      if (g.mode === "play" && !paused) { CAMP_NET_T += dt; if (CAMP_NET_T >= 0.5) { CAMP_NET_T = 0; campPortalSafetyNet(g); arenaExitSafetyNet(g); } }
+      if (g.mode === "play" && !paused) { CAMP_NET_T += dt; if (CAMP_NET_T >= 0.5) { CAMP_NET_T = 0; campPortalSafetyNet(g); arenaExitSafetyNet(g); upgradeCaveBosses(g); evcSafetyNet(g); } }
       if (g.portal && portalVis(g, g.vis) && Math.random() < 0.3) {
         const pc = portalCenterPx(g.portal);
         burst(g, pc.x + (Math.random() - 0.5) * pc.rw, pc.y + (Math.random() - 0.5) * 8, 1, [portalHue(g), "#ffffff"], 18, -50);
@@ -28942,6 +29476,7 @@ export default function App() {
         if (!c.open && Math.abs(c.x - h.x) + Math.abs(c.y - h.y) <= 1) text(CHN[Math.max(0, Math.min(4, c.rar ?? 0))], csx + 12, csy - 4, RC[Math.max(0, Math.min(4, c.rar ?? 0))], "center", 6);
       }
       drawShrine(ctx, g, camX, camY, t);
+      drawEvChests(ctx, g, camX, camY, t);
       if (g.trophyAt && g.area === "camp") {
         // 2x2 tiles: the 24px case art drawn at double scale
         ctx.save(); ctx.translate(g.trophyAt.x * TS - camX, g.trophyAt.y * TS - camY); ctx.scale(2, 2);
@@ -29285,16 +29820,19 @@ export default function App() {
         const ds = big ? 4 : 2;
         for (const c of g.chests) if (!c.open && g.seen[c.y * MW + c.x]) dot(c.x, c.y, RC[Math.max(0, Math.min(4, c.rar ?? 0))], ds);
         if (g.merchant && g.seen[g.merchant.y * MW + g.merchant.x]) dot(g.merchant.x, g.merchant.y, GOLD, ds + 1);
+        // event chests (swarm rewards): always marked, explored or not
+        if (evcHere(g) && Array.isArray(g.evc)) for (const c of g.evc) if (c.d === g.depth && inb(c.x, c.y)) { const P = EVC_TIERS[Math.max(0, Math.min(EVC_TIERS.length - 1, c.tier))]; dot(c.x, c.y, Math.floor(t * 3) % 2 ? "#ffffff" : P.c, ds + 2); dot(c.x, c.y, P.c, ds); }
         for (const po of allPortals(g)) if (portalSeenOf(po, g.seen)) {
           const pc = Math.floor(t * 3) % 2 ? portalHueFor(g, po) : "#ffffff";
           for (const pt of portalCells(po)) if (g.seen[pt.y * MW + pt.x]) dot(pt.x, pt.y, pc, ds + 1);
         }
         // camp portal (after an act boss falls): ALWAYS marked on the map, explored or not
-        if (g.portal && g.area !== "camp" && !g.vault && portalKind(g) === "camp") {
+        const arenaExitMark = g.area === "arena" && !!g.portal && arenaBossesLive(g) === 0;
+        if (g.portal && g.area !== "camp" && !g.vault && (portalKind(g) === "camp" || arenaExitMark)) {
           const cp = portalCenterPx(g.portal), u = big ? 2 : 1;
           const fx = (cp.x / TS), fy = (cp.y / TS);
           mmCampPortal(ctx, mx0 + fx * ms2, my0 + fy * ms2, u, t, (g.campPortalNew ?? 0) > g.time);
-          if (big) text("CAMP", Math.max(mx0 + 14, Math.min(mx0 + mw - 14, mx0 + fx * ms2)), Math.max(my0 + 8, my0 + fy * ms2 - 11), "#ffd070", "center", 6);
+          if (big) text(arenaExitMark ? "EXIT" : "CAMP", Math.max(mx0 + 14, Math.min(mx0 + mw - 14, mx0 + fx * ms2)), Math.max(my0 + 8, my0 + fy * ms2 - 11), "#ffd070", "center", 6);
         }
         if (g.stashAt && g.seen[g.stashAt.y * MW + g.stashAt.x]) dot(g.stashAt.x, g.stashAt.y, GOLD, ds);
         if (g.restAt && g.seen[g.restAt.y * MW + g.restAt.x]) dot(g.restAt.x, g.restAt.y, "#80ff80", ds);
@@ -29323,7 +29861,7 @@ export default function App() {
           }
         }
         // guide arrow to the camp portal whenever it is off screen, with its distance (works through fog)
-        if (g.portal && g.area !== "camp" && !g.vault && portalKind(g) === "camp") {
+        if (g.portal && g.area !== "camp" && !g.vault && (portalKind(g) === "camp" || (g.area === "arena" && arenaBossesLive(g) === 0))) {
           const cp = portalCenterPx(g.portal);
           const ddx = cp.x / TS - (h.ax * TS + 12) / TS, ddy = cp.y / TS - (h.ay * TS + 12) / TS;
           const halfX = VW / TS / 2 - 1.2, halfY = VIEWH / TS / 2 - 1.2;
@@ -29342,7 +29880,7 @@ export default function App() {
             ctx.moveTo(ax + Math.cos(an) * 9, ay + Math.sin(an) * 9); ctx.lineTo(ax + Math.cos(an + 2.45) * 7, ay + Math.sin(an + 2.45) * 7); ctx.lineTo(ax + Math.cos(an - 2.45) * 7, ay + Math.sin(an - 2.45) * 7); ctx.fill();
             ctx.restore();
             const dist = Math.round(Math.abs(ddx) + Math.abs(ddy));
-            text("CAMP " + dist, Math.max(30, Math.min(VW - 30, ax - Math.cos(an) * 17)), Math.max(HUD + 8, Math.min(HUD + VIEWH - 8, ay - Math.sin(an) * 16)), "#ffd070", "center", 6);
+            text((g.area === "arena" ? "EXIT " : "CAMP ") + dist, Math.max(30, Math.min(VW - 30, ax - Math.cos(an) * 17)), Math.max(HUD + 8, Math.min(HUD + VIEWH - 8, ay - Math.sin(an) * 16)), "#ffd070", "center", 6);
           }
         }
       }
@@ -30665,7 +31203,24 @@ try {
     price: (n: number, d?: number): number => mineSlotPrice(n, d ?? (MINE_G ? mineDepth(MINE_G) : 1)),
     credit: (hours: number): Record<string, unknown> => mineHk(() => (MINE_G ? mineCredit(MINE_G, hours) : {})),
     // drive the real per-frame timer: last-seen = t0, then a frame at t1
-    tick: (t0: number, t1: number): Record<string, unknown> => mineHk(() => { const g = MINE_G; if (!g) return {}; mineOf(g).t = t0; mineTick(g, t1); return mineState(g); }),
+    tick: (t0: number, t1: number): Record<string, unknown> => mineHk(() => { const g = MINE_G; if (!g) return {}; mineOf(g).t = t0; mineTick(g, t1, true); return mineState(g); }),
+    // ---- offline clock (2026-12-07) ----
+    clock: (): Record<string, unknown> => ({ now: clockNow(), dev: Date.now(), off: CLOCK_OFF, src: CLOCK_SRC, done: CLOCK_DONE, settled: clockSettled(), test: CLOCK_TEST_NOW }),
+    setClock: (t: number | null): void => { CLOCK_TEST_NOW = typeof t === "number" ? t : null; },
+    resetCredited: (): void => { MINE_CREDITED_TO.clear(); },
+    // the current test game as a Save Code with its excavation stamp (mn.t) set to `stampAgoMs` before the trusted clock
+    codeAgo: (stampAgoMs: number, dropStamp = false): string => mineHk(() => { const g = MINE_G; if (!g) return ""; const m = mineOf(g); m.t = clockNow() - stampAgoMs; const code = makeCode(g); if (!dropStamp) return code; const body = JSON.parse(lzd(code.replace(/^ED2-/, "")) || "{}") as Record<string, unknown>; const mn = body.mn as Record<string, unknown> | undefined; if (mn) delete mn.t; body.ls = clockNow() - stampAgoMs; return "ED2-" + lzc(JSON.stringify(body)); }),
+    // load a Save Code the way the game does and run the real per-frame tick once (not forced: waits for the trusted clock)
+    loadAndTick: (code: string, pid = 1): Record<string, unknown> => mineHk(() => {
+      const g = decodeCode(code, null); if (!g) return { ok: false };
+      g.mode = "play"; g.pid = pid as ProfId; MINE_G = g;
+      const t0 = g.mine ? g.mine.t : -1, h0 = g.mine ? g.mine.h : 0, box0 = g.mine ? g.mine.box.length : 0, gd0 = g.mine ? g.mine.gd : 0;
+      mineTick(g, clockNow());
+      const m = g.mine;
+      return { ok: true, t0, t1: m ? m.t : -1, credHrs: m ? m.h - h0 : 0, a: m ? m.a : 0, box: m ? m.box.length - box0 : 0, gd: m ? m.gd - gd0 : 0, crew: m ? m.p.length : 0, ls: g.lsv ?? null, settled: clockSettled() };
+    }),
+    code: (): string => mineHk(() => (MINE_G ? makeCode(MINE_G) : "")),
+    storageKeys: (): number => { try { return localStorage.length + sessionStorage.length; } catch { return -1; } },
     clearBoxKeepCarry: (): void => { const m = MINE_G && MINE_G.mine; if (m) { m.box = []; m.gd = 0; m.nk = []; } },
     clearBox: (): void => { const m = MINE_G && MINE_G.mine; if (m) { m.box = []; m.gd = 0; m.nk = []; m.q = new Array(17).fill(0); m.h = 0; m.ov = 0; } },
     openChest: (): Record<string, unknown> => mineHk(() => { const g = MINE_G; if (!g) return {}; const before = { bag: g.bag.length + ensureGemBag(g).length, gold: g.gold }; const note = mineOpenChest(g); return { note, before, after: { bag: g.bag.length + ensureGemBag(g).length, gold: g.gold }, state: mineState(g) }; }),
