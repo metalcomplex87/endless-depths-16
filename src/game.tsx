@@ -127,7 +127,7 @@ interface Ult { n: string; el: El; pat: number; c2: string; i: number; fx?: numb
 interface Item { id: number; seed: number; kind: Kind; rar: number; ilvl: number; name: string; atk: number; def: number; block: number; bonus: Partial<Record<Bonus, number>>; d: number[]; spells?: Spell[]; pas?: Passive[]; ult?: number; ef?: number[][]; pt?: number; set?: number; st?: number[][]; wel?: El; sk?: { c: number; g?: { typ: number; rar: number; s?: number } }[]; gt?: number; gs?: number; golden?: boolean; pab?: number; prt?: number; ww?: number; mvv?: number }
 interface WInfo { n: string; two: boolean; dmg: number; spd: number; crit: number; reach: number; range: number; magic: boolean; cleave: boolean; pierce: number; stun: number; knock: number; grip: number; note: string; bases: string[] }
 interface Fam { n: string; v: string[]; h: number[]; s: number; e: string; hp: number; atk: number; def: number; min: number; tr: Trait | null }
-interface En { id: number; x: number; y: number; ax: number; ay: number; f: number; v: number; cls: number; hp: number; mhp: number; atk: number; def: number; xp: number; name: string; tr: Trait[]; stun: number; child: boolean; hit: number; bump: number; bdx: number; bdy: number; awake: boolean; face: number; pal: string[]; burn: number; burnD: number; slow: number; weak: number; fear: number; gob?: number; hunt?: number; bl?: number; blD?: number; poi?: number; poD?: number; doom?: number; doomD?: number; chm?: number; mk?: number; dis?: number; at?: number; ra?: number; rare?: number; pack?: number; lead?: number; elW?: El; elR?: El[]; shd?: number; mshd?: number; act?: number; phase?: number; abt?: number; abc?: number; abCd?: number; abIntro?: boolean; se?: number; ue?: number; bN?: number; packId?: number; ovn?: number; ovm?: number; ovhp?: number; ovmhp?: number; pm?: number; pmShown?: boolean; ct?: number; sgc?: number; sw?: number; gat?: number; o6?: number; o6m?: number; o6ph?: number; o6inv?: number; o6t?: number; o6b?: number; o6rt?: number; efw?: number; ssw?: number; cb?: number }
+interface En { id: number; x: number; y: number; ax: number; ay: number; f: number; v: number; cls: number; hp: number; mhp: number; atk: number; def: number; xp: number; name: string; tr: Trait[]; stun: number; child: boolean; hit: number; bump: number; bdx: number; bdy: number; awake: boolean; face: number; pal: string[]; burn: number; burnD: number; slow: number; weak: number; fear: number; gob?: number; hunt?: number; bl?: number; blD?: number; poi?: number; poD?: number; doom?: number; doomD?: number; chm?: number; mk?: number; dis?: number; at?: number; ra?: number; rare?: number; pack?: number; lead?: number; elW?: El; elR?: El[]; shd?: number; mshd?: number; act?: number; phase?: number; abt?: number; abc?: number; abCd?: number; abIntro?: boolean; se?: number; ue?: number; bN?: number; packId?: number; ovn?: number; ovm?: number; ovhp?: number; ovmhp?: number; pm?: number; pmShown?: boolean; ct?: number; sgc?: number; sw?: number; gat?: number; o6?: number; o6m?: number; o6ph?: number; o6inv?: number; o6t?: number; o6b?: number; o6rt?: number; efw?: number; ssw?: number; cb?: number; dmy?: number; dhx?: number; dhy?: number }
 interface Drop { x: number; y: number; item: Item | null; pot: boolean; gold: number }
 interface Chest { x: number; y: number; open: boolean; rar: number; starter?: boolean; items?: Item[]; bur?: boolean; fit?: number } // fit 1 = 2x2 footprint at x..x+1,y..y+1; 2 = legacy 1x1 (no room for 2x2)
 interface Torch { x: number; y: number; typ: number; dir: number; ph: number }
@@ -5239,10 +5239,12 @@ function applyHpDmg(e: En, dmg: number, g?: Game | null, src?: DmgSrc | null): v
     if (!para) { dmg = o6Gate(gg, e, dmg); if (dmg > 0) dmg = o6PhaseClamp(e, dmg); if (dmg <= 0) return; }
   }
   if (dmg > 0 && e.hp > 0) peakNote(gg, dmg, src);
+  if (e.dmy && dmg > 0 && e.hp > 0) dpsNote(gg, e, dmg);
   const hp0 = e.hp;
   e.hp -= dmg;
   if (o6 && gg) o6PhaseAfter(gg, e, para);
   if (e.hp <= 0) stampOverkill(e, dmg, hp0);
+  if (e.dmy) dpsRestore(e);
 }
 function partSolid(g: Game, x: number, y: number): boolean {
   const tx = Math.floor(x / TS), ty = Math.floor(y / TS);
@@ -5851,6 +5853,7 @@ function efDmg(g: Game, e: En, raw: number, c: string, pierce: number = 0.5): nu
   return dmg;
 }
 function pushEn(g: Game, e: En, fx: number, fy: number, n: number): number {
+  if (e.dmy) return 0; // DPS dummies never move
   const dx = Math.sign(e.x - fx), dy = Math.sign(e.y - fy);
   let moved = 0;
   for (let i = 0; i < n; i++) {
@@ -6590,7 +6593,7 @@ function petFollow(g: Game, dt: number): void {
     }
   }
 }
-function petSnap(g: Game): void { g.pSnap = g.en.filter((e: En) => e.hp > 0).map((e: En): [En, number] => [e, e.hp]); }
+function petSnap(g: Game): void { g.pSnap = g.en.filter((e: En) => e.hp > 0).map((e: En): [En, number] => [e, e.dmy ? DPS_DEALT.get(e) ?? 0 : e.hp]); }
 function petTurn(g: Game, st: Stats): void {
   const it = g.eq.pet;
   if (!it || it.kind !== "pet" || it.pt === undefined) return;
@@ -6599,7 +6602,7 @@ function petTurn(g: Game, st: Stats): void {
   for (const e of g.en) { if (e.hp <= 0 || !g.vis[e.y * MW + e.x]) continue; const d = Math.abs(e.x - h.x) + Math.abs(e.y - h.y); if (d <= PET_RANGE && d < bd && los(g, h.x, h.y, e.x, e.y)) { bd = d; best = e; } }
   // the pet deals a rarity share of what you have been dealing per turn (moving average of your real damage, incl. crits/spells/effects)
   let dealt = 0;
-  if (g.pSnap) for (const s of g.pSnap) dealt += Math.max(0, s[1] - Math.max(0, s[0].hp));
+  if (g.pSnap) for (const s of g.pSnap) dealt += s[0].dmy ? Math.max(0, (DPS_DEALT.get(s[0]) ?? 0) - s[1]) : Math.max(0, s[1] - Math.max(0, s[0].hp));
   if (!best) { petSnap(g); return; }
   g.pDps = (g.pDps ?? Math.max(1, st.atk * 0.7)) * 0.8 + dealt * 0.2;
   let dmg = Math.max(1, Math.round(Math.max(g.pDps, st.atk * 0.25) * petPower(g.lvl, it) * (1 + 0.15 * efP(g, 94)) * (0.9 + R() * 0.2)));
@@ -10758,6 +10761,151 @@ function drawMine(ctx: CanvasRenderingContext2D, g: Game, camX: number, camY: nu
 }
 function useMineBtn(): ReturnType<typeof mineBtnEl> { return mineBtnEl(); }
 function mineBtnEl() { return <span />; }
+// ======================= camp DPS testing area (2026-12-07, owner request) =======================
+// A testing hall south of the camp plaza, reached through a 2-tile doorway in the plaza's south wall (x 21..22).
+// Four labelled zones, each with its own counter (total damage + DPS over the current engagement):
+//   Z1 nine normal-monster dummies (3x3)   Z2 one regular dummy   Z3 one act-boss-size boss dummy   Z4 three boss dummies (triple)
+// Dummies are real enemies of the player's depth (same stats / defense / elemental affinities; boss dummies are act bosses
+// with the act-boss sprite, boss damage modifiers and the deep-boss damage cap), so every damage rule applies unchanged.
+// They never die (restored to full right after any hit, status ticks or kill attempt), never act, never move, and give no
+// loot / XP / kill credit / boss-death portals. Counters are session-only (nothing is saved).
+interface DpsRect { x0: number; y0: number; x1: number; y1: number }
+interface DpsZone { id: number; name: string; r: DpsRect; pad: { x: number; y: number }; col: string }
+interface DpsCtr { total: number; hits: number; t0: number; t1: number; frozen: number; on: boolean; padWas: boolean }
+const DPS_ZONES: DpsZone[] = [
+  { id: 1, name: "1 \u00b7 9 NORMALS", r: { x0: 3, y0: 34, x1: 20, y1: 38 }, pad: { x: 4, y: 38 }, col: "#80ffb0" },
+  { id: 2, name: "2 \u00b7 REGULAR", r: { x0: 24, y0: 34, x1: 41, y1: 38 }, pad: { x: 40, y: 38 }, col: "#80d0ff" },
+  { id: 3, name: "3 \u00b7 BOSS", r: { x0: 3, y0: 40, x1: 20, y1: 42 }, pad: { x: 4, y: 40 }, col: "#ffb060" },
+  { id: 4, name: "4 \u00b7 TRIPLE BOSS", r: { x0: 24, y0: 40, x1: 41, y1: 42 }, pad: { x: 40, y: 40 }, col: "#ff70d0" },
+];
+const DPS_HALL: DpsRect = { x0: 3, y0: 34, x1: 41, y1: 42 };
+const DPS_DOOR = { x0: 21, x1: 22, y0: 31, y1: 33 };
+const DPS_IDLE_SEC = 5;             // no damage for this long: the engagement ends (its result stays on the sign until you leave / reset)
+const DPS_NINE: [number, number][] = [[10, 35], [11, 35], [12, 35], [10, 36], [11, 36], [12, 36], [10, 37], [11, 37], [12, 37]];
+const DPS_ONE: [number, number][] = [[32, 36]];
+const DPS_BOSS: [number, number][] = [[11, 41]];
+const DPS_TRIPLE: [number, number][] = [[28, 41], [32, 41], [36, 41]];
+let DPS_HERO_ZONE = 0; // zone the hero was in on the previous tick
+const DPS_CTRS: DpsCtr[] = [0, 1, 2, 3].map(() => ({ total: 0, hits: 0, t0: 0, t1: 0, frozen: 0, on: false, padWas: false }));
+let DPS_TEST_NOW: number | null = null; // test hook only
+function dpsNow(): number { return DPS_TEST_NOW != null ? DPS_TEST_NOW : (typeof performance !== "undefined" ? performance.now() : Date.now()); }
+function dpsIn(r: DpsRect, x: number, y: number): boolean { return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; }
+function dpsZoneAt(x: number, y: number): number { for (const z of DPS_ZONES) if (dpsIn(z.r, x, y)) return z.id; return 0; }
+function dpsDummyZone(e: En): number { return e.dmy && e.dmy >= 1 && e.dmy <= 4 ? e.dmy : 0; }
+function dpsCtrReset(z: number): void { const c = DPS_CTRS[z - 1]; if (!c) return; c.total = 0; c.hits = 0; c.t0 = 0; c.t1 = 0; c.frozen = 0; c.on = false; }
+// damage that landed on a dummy (after defense, boss modifiers, resistances and caps; shield / overshield absorption included)
+function dpsNote(g: Game | null, e: En, dmg: number): void {
+  const z = dpsDummyZone(e);
+  if (!z || !(dmg > 0) || !isFinite(dmg)) return;
+  const c = DPS_CTRS[z - 1], now = dpsNow();
+  if (!c.on || c.frozen > 0) { c.on = true; c.total = 0; c.hits = 0; c.t0 = now; c.frozen = 0; } // new engagement (fresh, or after an idle end)
+  c.total += dmg; c.hits++; c.t1 = now;
+  DPS_DEALT.set(e, (DPS_DEALT.get(e) ?? 0) + dmg);
+}
+const DPS_DEALT = new WeakMap<En, number>(); // cumulative damage per dummy (pet damage estimate)
+function dpsRestore(e: En): void {
+  e.hp = e.mhp;
+  if ((e.mshd ?? 0) > 0) e.shd = e.mshd;
+  if ((e.ovm ?? 0) > 0) { e.ovn = e.ovm; e.ovhp = e.ovmhp ?? e.ovhp; }
+  if (e.o6ph) e.o6ph = 0;
+}
+function dpsDps(c: DpsCtr, now: number): number {
+  if (!(c.total > 0)) return 0;
+  const end = c.frozen > 0 ? c.frozen : now;
+  return c.total / Math.max(1, (end - c.t0) / 1000);
+}
+function dpsBuildHall(g: Game): void {
+  if (g.area !== "camp" || !g.map || g.map.length !== MW * MH) return;
+  const set = (x: number, y: number): void => { if (x >= 1 && y >= 1 && x <= MW - 2 && y <= MH - 2) g.map[y * MW + x] = 1; };
+  for (let y = DPS_HALL.y0; y <= DPS_HALL.y1; y++) for (let x = DPS_HALL.x0; x <= DPS_HALL.x1; x++) set(x, y);
+  for (let y = DPS_DOOR.y0; y <= DPS_DOOR.y1; y++) for (let x = DPS_DOOR.x0; x <= DPS_DOOR.x1; x++) set(x, y);
+  dpsSpawnDummies(g);
+}
+function dpsMkDummy(g: Game, x: number, y: number, z: number, boss: boolean, tmpl?: En | null): En {
+  const e = boss ? (tmpl ? cloneBoss(g, tmpl, x, y) : mkActBoss(g, x, y)) : mkEnemy(g, x, y, 0);
+  e.dmy = z; e.dhx = x; e.dhy = y;
+  e.awake = false; e.stun = 0; e.xp = 0;
+  if (boss) { e.abIntro = true; applyOvershields(g, e, z === 4 ? 3 : 0); } // triple-boss dummies: three overshields each, like a natural triple
+  e.hp = e.mhp;
+  return e;
+}
+function dpsSpawnDummies(g: Game): void {
+  if (g.area !== "camp") return;
+  g.en = g.en.filter((e: En) => !dpsDummyZone(e));
+  for (const [x, y] of DPS_NINE) g.en.push(dpsMkDummy(g, x, y, 1, false));
+  for (const [x, y] of DPS_ONE) g.en.push(dpsMkDummy(g, x, y, 2, false));
+  for (const [x, y] of DPS_BOSS) g.en.push(dpsMkDummy(g, x, y, 3, true));
+  let tmpl: En | null = null;
+  const packId = NID;
+  for (const [x, y] of DPS_TRIPLE) { const b = dpsMkDummy(g, x, y, 4, true, tmpl); if (!tmpl) tmpl = b; b.packId = packId; b.bN = DPS_TRIPLE.length; g.en.push(b); }
+}
+// every frame: keep dummies whole and in place (whatever moved / hurt them), and run the counter resets
+function dpsTick(g: Game, dt: number): void {
+  if (!g || g.area !== "camp") return;
+  let n = 0;
+  for (const e of g.en) {
+    if (!dpsDummyZone(e)) continue;
+    n++;
+    if (e.hp < e.mhp || e.hp <= 0) dpsRestore(e);
+    if (e.dhx !== undefined && e.dhy !== undefined && (e.x !== e.dhx || e.y !== e.dhy)) { e.x = e.dhx; e.y = e.dhy; e.ax = e.dhx; e.ay = e.dhy; }
+  }
+  if (n < DPS_NINE.length + DPS_ONE.length + DPS_BOSS.length + DPS_TRIPLE.length) { dpsBuildHall(g); }
+  else if (g.map[DPS_HALL.y0 * MW + DPS_HALL.x0] === 0) dpsBuildHall(g);
+  const now = dpsNow(), hz = dpsZoneAt(g.hero.x, g.hero.y);
+  for (const z of DPS_ZONES) {
+    const c = DPS_CTRS[z.id - 1];
+    const onPad = g.hero.x === z.pad.x && g.hero.y === z.pad.y;
+    if (onPad && !c.padWas) { dpsCtrReset(z.id); floatTxt(g, z.pad.x, z.pad.y - 0.6, "RESET", z.col); }
+    c.padWas = onPad;
+    if (c.on && DPS_HERO_ZONE === z.id && hz !== z.id) { dpsCtrReset(z.id); continue; } // left the zone (was inside it)
+    if (c.on && !c.frozen && now - c.t1 >= DPS_IDLE_SEC * 1000) c.frozen = c.t1; // idle: engagement over, result held
+  }
+  DPS_HERO_ZONE = hz;
+  void dt;
+}
+function dpsText(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, c: string, size: number): void {
+  ctx.font = "bold " + size + "px monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = "#000000"; ctx.fillText(s, x + 1, y + 1); ctx.fillStyle = c; ctx.fillText(s, x, y);
+}
+function dpsNum(n: number): string { return Math.round(n).toLocaleString("en-US"); }
+function drawDpsArea(ctx: CanvasRenderingContext2D, g: Game, camX: number, camY: number, t: number): void {
+  if (g.area !== "camp") return;
+  const now = dpsNow();
+  ctx.save();
+  for (const z of DPS_ZONES) {
+    const sx = z.r.x0 * TS - camX, sy = z.r.y0 * TS - camY, w = (z.r.x1 - z.r.x0 + 1) * TS, h = (z.r.y1 - z.r.y0 + 1) * TS;
+    ctx.globalAlpha = 0.10; ctx.fillStyle = z.col; ctx.fillRect(sx, sy, w, h);
+    ctx.globalAlpha = 0.85; ctx.strokeStyle = z.col; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(sx + 1, sy + 1, w - 2, h - 2); ctx.setLineDash([]);
+    // reset pad
+    const px = z.pad.x * TS - camX, py = z.pad.y * TS - camY;
+    ctx.globalAlpha = 0.55 + 0.2 * Math.sin(t * 3); ctx.fillStyle = "#202030"; ctx.fillRect(px + 3, py + 3, TS - 6, TS - 6);
+    ctx.strokeStyle = z.col; ctx.lineWidth = 1.5; ctx.strokeRect(px + 3, py + 3, TS - 6, TS - 6);
+    ctx.globalAlpha = 1; dpsText(ctx, "R", px + TS / 2, py + TS / 2, z.col, 9);
+    // sign: zone name + counter
+    const c = DPS_CTRS[z.id - 1];
+    // north zones: sign on the hall's north wall row; south zones: sign along the bottom edge of the zone (the act-boss
+    // sprites are ~3 tiles tall and reach up into the divider row, so a sign there would sit on top of the boss)
+    const cx = sx + w / 2, cy = z.id <= 2 ? sy - TS * 0.5 : sy + h - 13;
+    const bw = Math.min(w - 8, 220), bh = 24;
+    ctx.globalAlpha = 0.82; ctx.fillStyle = "#0a0814"; ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+    ctx.globalAlpha = 1; ctx.strokeStyle = z.col; ctx.lineWidth = 1; ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+    dpsText(ctx, z.name, cx, cy - 6, z.col, 8);
+    const state = !c.on ? "" : c.frozen ? "  (ended)" : "";
+    dpsText(ctx, "DMG " + dpsNum(c.total) + "   DPS " + dpsNum(dpsDps(c, now)) + state, cx, cy + 6, "#ffffff", 8);
+  }
+  // entrance sign on the plaza side of the doorway
+  dpsText(ctx, "DPS TEST \u25bc", (DPS_DOOR.x0 + 1) * TS - camX, DPS_DOOR.y0 * TS - camY - 4, "#ffe080", 8);
+  ctx.restore();
+}
+function drawDpsMinimap(ctx: CanvasRenderingContext2D, g: Game, mx0: number, my0: number, ms2: number, big: boolean): void {
+  if (g.area !== "camp") return;
+  const x0 = mx0 + DPS_HALL.x0 * ms2, y0 = my0 + DPS_HALL.y0 * ms2, w = (DPS_HALL.x1 - DPS_HALL.x0 + 1) * ms2, h = (DPS_HALL.y1 - DPS_HALL.y0 + 1) * ms2;
+  ctx.save();
+  ctx.globalAlpha = 0.9; ctx.strokeStyle = "#ffe080"; ctx.lineWidth = 1; ctx.strokeRect(x0, y0, w, h);
+  ctx.globalAlpha = 1;
+  dpsText(ctx, "DPS", x0 + w / 2, y0 + h / 2, "#ffe080", big ? 8 : 6);
+  ctx.restore();
+}
 function genCamp(g: Game): void {
   setMapSize(BASE_MAP);
   g.xps = []; g.shrine = null; g.swarm = null; g.hz = null; g.slide = null; g.artCave = null; g.artAlert = null;
@@ -10790,6 +10938,7 @@ function genCamp(g: Game): void {
   g.hero.x = cx; g.hero.y = cy + 2; g.hero.ax = g.hero.x; g.hero.ay = g.hero.y;
   nudgeHeroOffFeatures(g);
   g.campSpot = undefined;
+  dpsBuildHall(g); // 2026-12-07 DPS testing hall south of the plaza (every camp visit / load: retroactive)
   placeTorches(g);
   computeVis(g);
   g.seen.fill(1); g.vis.fill(1);
@@ -13894,6 +14043,7 @@ function gainXp(g: Game, n: number): void {
 }
 
 function kill(g: Game, e: En): void {
+  if (e.dmy) { dpsRestore(e); return; } // DPS dummies never die: no loot, XP, kill credit or boss-death portal
   const prevQ = LOOT_Q;
   LOOT_Q = lootBonusMult(g);
   try { mrOnKill(g, e); } catch { /* tracking never blocks a kill */ }
@@ -18323,7 +18473,7 @@ let O6_PH = [0.75, 0.5, 0.25], O6_PH_T = 3; // was 4 s
 let O6_TUNE: Record<string, number> = {}; // test-only tuning overrides
 const O6_LOG = { raised: 0, capped: 0, wasted: 0, phases: 0, blocked: 0 };
 let O6_OFF = false; // test-only before/after switch
-function o6On(g: Game, e: En): boolean { return !O6_OFF && (g.depth || 0) >= O6_D0 && g.area !== "camp" && isBossFoe(e); }
+function o6On(g: Game, e: En): boolean { return !O6_OFF && (g.depth || 0) >= O6_D0 && (g.area !== "camp" || !!e.dmy) && isBossFoe(e); }
 function o6K(g: Game): number { const bw = bulwarkOf(g.eq, g.depth); return bw ? bw.k : 0; }
 function o6Clock(g: Game): number { return g.petAbiT ?? 0; }
 function scaleBossPools(e: En, m: number): void {
@@ -18435,9 +18585,10 @@ function hurtEn(g: Game, e: En, dmg: number, src?: DmgSrc | null): number {
   const o6 = o6On(g, e), para = !!(src && src.p);
   if (o6) {
     o6Apply(g, e);
-    if (!para) { dmg = o6Gate(g, e, dmg); if (dmg <= 0) { e.hit = 0.15; e.awake = true; return 0; } }
+    if (!para) { dmg = o6Gate(g, e, dmg); if (dmg <= 0) { e.hit = 0.15; e.awake = true; if (e.dmy) dpsRestore(e); return 0; } }
   }
   peakNote(g, dmg, src);
+  if (e.dmy) dpsNote(g, e, dmg); // DPS dummies: count everything that got through (shields / overshields included)
   while (dmg > 0 && (e.ovn ?? 0) > 0) {
     const layer = Math.max(0, e.ovhp ?? 0);
     const a = Math.min(layer, dmg);
@@ -18449,20 +18600,21 @@ function hurtEn(g: Game, e: En, dmg: number, src?: DmgSrc | null): number {
       if ((e.ovn ?? 0) > 0) e.ovhp = e.ovmhp ?? Math.max(1, Math.round(e.mhp * OVSH_HP_FRAC));
       else { e.ovhp = 0; e.ovmhp = e.ovmhp ?? 0; }
     }
-    if (dmg <= 0) { e.hit = 0.15; return 0; }
+    if (dmg <= 0) { e.hit = 0.15; if (e.dmy) dpsRestore(e); return 0; }
   }
   if ((e.shd ?? 0) > 0) {
     const a = Math.min(e.shd as number, dmg);
     e.shd = (e.shd as number) - a; dmg -= a;
     if (a > 0) floatTxt(g, e.x + 0.35, e.y - 0.35, "(" + a + ")", "#9ae8ff");
-    if (dmg <= 0) { e.hit = 0.15; return 0; }
+    if (dmg <= 0) { e.hit = 0.15; if (e.dmy) dpsRestore(e); return 0; }
   }
-  if (o6 && !para) { dmg = o6PhaseClamp(e, dmg); if (dmg <= 0) { e.hit = 0.15; return 0; } }
+  if (o6 && !para) { dmg = o6PhaseClamp(e, dmg); if (dmg <= 0) { e.hit = 0.15; if (e.dmy) dpsRestore(e); return 0; } }
   const hp0 = e.hp;
   e.hp -= dmg; e.hit = 0.2; e.awake = true;
   if (o6) o6PhaseAfter(g, e, para);
   if (e.hp <= 0) stampOverkill(e, dmg, hp0);
   if (e.hp > 0 && e.act) actBossPhase(g, e);
+  if (e.dmy) dpsRestore(e);
   return dmg;
 }
 function stampRare(e: En, pack: number, lead: boolean): En {
@@ -19463,6 +19615,7 @@ function enemyAttack(g: Game, e: En, mul: number, st: Stats): void {
 
 function enemyTurn(g: Game, e: En, st: Stats): void {
   if (e.hp <= 0 || g.mode !== "play") return;
+  if (e.dmy) return; // DPS dummies never act
   if (e.stun > 0) { e.stun--; return; }
   if (packStep(g, e)) return;
   if ((e.chm ?? 0) > 0) { e.chm = (e.chm ?? 1) - 1; charmAct(g, e); return; }
@@ -29335,6 +29488,7 @@ export default function App() {
       g.toast = Math.max(0, g.toast - dt);
       if (g.lootToast) g.lootToast = Math.max(0, g.lootToast - dt);
       if (g.mode !== "title" && !(typeof document !== "undefined" && document.hidden)) mineTick(g, clockNow());
+      if (g.mode === "play") dpsTick(g, dt);
       const paused = invRef.current || g.shopOpen || g.stashOpen || g.gambOpen || g.mineOpen || quitRef.current || pauseRef.current || (typeof document !== "undefined" && document.hidden);
       FRAME_VDT = (g.mode !== "title" && !paused) ? dt : 0;
       if (g.para) dt *= paraTick(g, paused ? 0 : dt); // Paramount: real-time timeline, slowed game time until detonation
@@ -29562,7 +29716,7 @@ export default function App() {
         const by = e.bump > 0 ? e.bdy * Math.sin(e.bump * Math.PI) * 6 : 0;
         const sx = Math.round(e.ax * TS - camX + bx), sy = Math.round(e.ay * TS - camY + by);
         const flip = e.face < 0;
-        if (e.cls === 2) { boss = e; bosses.push(e); }
+        if (e.cls === 2 && !e.dmy) { boss = e; bosses.push(e); } // DPS dummies: no boss health bar in camp
         ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.fillRect(sx + 4, sy + 21, 16, 3);
         if (e.hit > 0 && Math.floor(e.hit * 30) % 2 === 0) { /* hit blink */ }
         else if (e.act) drawActBoss(ctx, e, sx, sy, flip, t);
@@ -29720,6 +29874,7 @@ export default function App() {
       drawTorchLights(ctx, g, camX, camY, t);
       drawNkBeams(ctx, g, camX, camY, t, text);
       drawNkvOver(ctx, g, camX, camY, t);
+      drawDpsArea(ctx, g, camX, camY, t);
       for (const f of g.floats) { ctx.globalAlpha = Math.min(1, f.life * 2); text(f.txt, f.x - camX, f.y - camY, f.c, "center", 8); }
       ctx.globalAlpha = 1;
       ctx.restore();
@@ -29837,6 +29992,7 @@ export default function App() {
         if (g.stashAt && g.seen[g.stashAt.y * MW + g.stashAt.x]) dot(g.stashAt.x, g.stashAt.y, GOLD, ds);
         if (g.restAt && g.seen[g.restAt.y * MW + g.restAt.x]) dot(g.restAt.x, g.restAt.y, "#80ff80", ds);
         if (g.fireAt && g.seen[g.fireAt.y * MW + g.fireAt.x]) dot(g.fireAt.x, g.fireAt.y, "#ff8020", ds);
+        drawDpsMinimap(ctx, g, mx0, my0, ms2, big);
         for (const e of g.en) if (e.gob && e.hp > 0 && g.vis[e.y * MW + e.x]) dot(e.x, e.y, e.gob === 2 ? "#40e0ff" : GOLD, ds + 1);
         for (const e of g.en) if (e.se && e.hp > 0 && g.vis[e.y * MW + e.x]) dot(e.x, e.y, SE_COL, ds);
         for (const e of g.en) if (e.ue && e.hp > 0 && g.vis[e.y * MW + e.x]) dot(e.x, e.y, UE_COL, ds);
@@ -31367,3 +31523,62 @@ try {
   };
 } catch { /* ignore */ }
 try { wrapEditHooks(); } catch { /* ignore */ }
+
+try {
+  (window as unknown as { __DPS?: object }).__DPS = {
+    ctrs: (): unknown => DPS_CTRS.map((c) => ({ ...c, dps: dpsDps(c, dpsNow()) })),
+    setNow: (t: number | null): void => { DPS_TEST_NOW = t; },
+    tick: (): void => { const g = MINE_G ?? LIVE; if (g) dpsTick(g, 0.016); },
+    zones: (): unknown => DPS_ZONES,
+    dummies: (): unknown => { const g = MINE_G ?? LIVE; if (!g) return []; return g.en.filter((e: En) => e.dmy).map((e: En) => ({ z: e.dmy, x: e.x, y: e.y, hp: e.hp, mhp: e.mhp, act: e.act ?? 0, cls: e.cls, shd: e.shd ?? 0, ovn: e.ovn ?? 0, name: e.name, xp: e.xp })); },
+    hurt: (z: number, idx: number, dmg: number, dot = false): number => { const g = MINE_G ?? LIVE; if (!g) return -1; const list = g.en.filter((e: En) => e.dmy === z); const e = list[idx]; if (!e) return -1; if (dot) { applyHpDmg(e, dmg, g, { n: "Burn", t: "", c: "" }); return dmg; } return hurtEn(g, e, dmg); },
+    killTry: (z: number, idx: number): void => { const g = MINE_G ?? LIVE; if (!g) return; const e = g.en.filter((q: En) => q.dmy === z)[idx]; if (e) { e.hp = 0; kill(g, e); } },
+    cmpBoss: (dmg: number, dot = false): unknown => {
+      const g = MINE_G ?? LIVE; if (!g) return null;
+      const tot = (e: En): number => { let t = (e.shd ?? 0) + Math.max(0, e.hp); if ((e.ovn ?? 0) > 0) t += Math.max(0, e.ovhp ?? 0) + ((e.ovn ?? 0) - 1) * (e.ovmhp ?? 0); return t; };
+      const out: Record<string, unknown> = { depth: g.depth };
+      for (const z of [3, 4]) {
+        const d = g.en.find((e: En) => e.dmy === z)!;
+        const ref = z === 4 ? cloneBoss(g, d, 20, 39) : mkActBoss(g, 20, 39);
+        if (z === 4) { ref.dmy = undefined; applyOvershields(g, ref, 3); }
+        ref.hp = ref.mhp = d.mhp; ref.shd = d.shd; ref.mshd = d.mshd; ref.ovn = d.ovn; ref.ovm = d.ovm; ref.ovhp = d.ovhp; ref.ovmhp = d.ovmhp;
+        const c0 = DPS_CTRS[z - 1].total, b0 = tot(ref);
+        if (dot) applyHpDmg(d, dmg, g, { n: "Burn", t: "", c: "" }); else hurtEn(g, d, dmg);
+        if (dot) applyHpDmg(ref, dmg, g, { n: "Burn", t: "", c: "" }); else hurtEn(g, ref, dmg);
+        out["z" + z] = { dummyCounted: DPS_CTRS[z - 1].total - c0, refLoss: b0 - tot(ref), refBoss: isBossFoe(ref), refOvn: ref.ovn ?? 0, dummyOvn: d.ovn ?? 0 };
+      }
+      return out;
+    },
+    reach: (): number[][] => { const g = MINE_G ?? LIVE; if (!g) return []; const r = reachFromHero(g); const out: number[][] = []; for (let y = 0; y < MH; y++) { const row: number[] = []; for (let x = 0; x < MW; x++) row.push(r[y * MW + x]); out.push(row); } return out; },
+    step: (dx: number, dy: number): void => { const g = MINE_G ?? LIVE; if (g) act(g, dx, dy); },
+    heroPos: (): number[] => { const g = MINE_G ?? LIVE; return g ? [g.hero.x, g.hero.y] : []; },
+    hero: (x: number, y: number): void => { const g = MINE_G ?? LIVE; if (g) { g.hero.x = x; g.hero.y = y; g.hero.ax = x; g.hero.ay = y; } },
+    stats: (): unknown => { const g = MINE_G ?? LIVE; if (!g) return null; return { kills: g.kills, xp: g.xp, gold: g.gold, drops: g.drops.length, portal: g.portal ? { ...g.portal } : null, lvl: g.lvl }; },
+    game: (): Game | null => MINE_G ?? LIVE,
+    use: (g: Game | null): void => { MINE_G = g; },
+    map: (): string[] => {
+      const g = MINE_G ?? LIVE; if (!g) return ["no live"];
+      const rows: string[] = ["    " + Array.from({ length: MW }, (_, x) => String(x % 10)).join("")];
+      for (let y = 0; y < MH; y++) {
+        let s = String(y).padStart(3, " ") + " ";
+        for (let x = 0; x < MW; x++) {
+          let m: string | null = null;
+          const d = g.en.find((e: En) => e.dmy && e.x === x && e.y === y);
+          if (g.hero.x === x && g.hero.y === y) m = "@";
+          else if (d) m = String(d.dmy);
+          else if (g.area === "camp" && DPS_ZONES.some((z) => z.pad.x === x && z.pad.y === y)) m = "r";
+          else if (g.portal && portalCells(g.portal).some((c: { x: number; y: number }) => c.x === x && c.y === y)) m = "P";
+          else if (g.fireAt && g.fireAt.x === x && g.fireAt.y === y) m = "F";
+          else if (g.restAt && g.restAt.x === x && g.restAt.y === y) m = "R";
+          else if (g.stashAt && g.stashAt.x === x && g.stashAt.y === y) m = "S";
+          else if (trophyHit(g, x, y)) m = "T";
+          else if (mineHit(g, x, y)) m = mineHit(g, x, y)[0].toUpperCase();
+          else if (merchAt(g, x, y)) m = "M";
+          s += m ?? (g.map[y * MW + x] ? "." : "#");
+        }
+        rows.push(s);
+      }
+      return rows;
+    },
+  };
+} catch { /* ignore */ }
