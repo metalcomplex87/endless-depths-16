@@ -23657,7 +23657,383 @@ function resolveSlide(g: Game, dx: number, dy: number, biasX = MOVE_BIAS_X, bias
   }
   return { dx, dy, blocked: true };
 }
+// ---------- Autoplay (2026-12-07): optional, Off by default. Speedrun = fastest way down; Exploration = clear each map first. ----------
+// It only drives the same inputs a player has (act / descend / castUlt / castParamount / usePotion); no balance or rules change.
+// The chosen mode lives in its own localStorage key (never in the save code), so old saves and old builds are unaffected.
+type ApMode = 0 | 1 | 2;
+const AP_KEY = "ed16_autoplay";
+const AP_NAMES = ["Off", "Speedrun", "Exploration"];
+const AP = {
+  mode: 0 as ApMode, loaded: false, fk: "", blk: new Set<number>(), done: new Set<string>(), skipEn: new Set<number>(), skipDrop: new Set<number>(),
+  lx: -1, ly: -1, stillT: 0, goalK: -1, goalT: 0, lootT: 0, lootN: -1, floorT: 0, chaseId: -1, chaseT: 0, potT: 0, ultT: 0, explored: false,
+  tt: new Map<string, number>(), curKey: "", ptl: new Set<number>(), // ptl: portal tiles of the current map (only ever a goal on purpose)
+  state: "", stats: { descents: 0, portals: 0, events: 0, repaths: 0, fallbacks: 0, cancels: 0 },
+};
+function apLoad(): void {
+  if (AP.loaded) return;
+  AP.loaded = true;
+  try { const v = typeof localStorage !== "undefined" ? localStorage.getItem(AP_KEY) : null; AP.mode = v === "1" ? 1 : v === "2" ? 2 : 0; } catch { AP.mode = 0; }
+}
+function apMode(): ApMode { apLoad(); return AP.mode; }
+function apSet(g: Game | null, m: ApMode, why = ""): void {
+  apLoad();
+  const prev = AP.mode;
+  AP.mode = m;
+  try { if (typeof localStorage !== "undefined") localStorage.setItem(AP_KEY, String(m)); } catch { /* storage full or blocked: the mode just isn't remembered */ }
+  AP.fk = ""; AP.stillT = 0; AP.goalK = -1; AP.goalT = 0; AP.lootT = 0; AP.lootN = -1; AP.chaseId = -1; AP.chaseT = 0; AP.state = m ? "start" : "off";
+  if (why === "manual" && prev) AP.stats.cancels++;
+  if (g && prev !== m) {
+    if (m === 1) msg(g, "Autoplay: SPEEDRUN - straight to the next depth (any move or the AUTO button stops it).", "#80e0ff");
+    else if (m === 2) msg(g, "Autoplay: EXPLORATION - clears each map before going down (any move or the AUTO button stops it).", "#a0ffa0");
+    else msg(g, why === "manual" ? "Autoplay off - you have control." : "Autoplay off.", "#c8c0b0");
+    g.notify && g.notify();
+  }
+}
+function apCycle(g: Game | null): ApMode { const m = ((apMode() + 1) % 3) as ApMode; apSet(g, m); return m; }
+// Any manual movement / wait / stairs input hands control back to the player.
+function apManual(g: Game | null): void { if (AP.mode) apSet(g, 0, "manual"); }
+function apFloorKey(g: Game): string { return (g.area ?? "dungeon") + ":" + g.depth + ":" + sideAreaOf(g) + ":" + MW + "x" + MH; }
+function apHeroPass(g: Game, k: number, allowPortal: boolean): boolean {
+  const x = k % MW, y = (k / MW) | 0;
+  if (!inb(x, y) || isOuterBarrier(x, y) || g.map[k] === 0) return false;
+  if (chestAt(g, x, y) || merchAt(g, x, y) || campBlocked(g, x, y) || hzBlocksHero(g, x, y) || shrineHit(g, x, y)) return false;
+  if (g.artCave && !g.artCave.taken && g.artCave.cx === x && g.artCave.cy === y) return false;
+  if (evcAt(g, x, y)) return false;
+  if (!allowPortal && portalAt(g, x, y)) return false;
+  return true;
+}
+// BFS from the hero (4-way, enemies count as walkable: walking into one attacks it). prev[] gives the first step back.
+function apField(g: Game, portalOk: Set<number> | null): { d: Int32Array; p: Int32Array } {
+  const N = MW * MH, d = new Int32Array(N).fill(-1), p = new Int32Array(N).fill(-1);
+  const s = g.hero.y * MW + g.hero.x;
+  d[s] = 0;
+  const q = [s];
+  for (let i = 0; i < q.length; i++) {
+    const c = q[i], x = c % MW, y = (c / MW) | 0;
+    if (c !== s && portalOk && portalOk.has(c)) continue; // a portal tile can be a goal, never a way through
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (!inb(nx, ny)) continue;
+      const k = ny * MW + nx;
+      if (d[k] >= 0) continue;
+      if (!apHeroPass(g, k, !!portalOk && portalOk.has(k))) continue;
+      d[k] = d[c] + 1; p[k] = c; q.push(k);
+    }
+  }
+  return { d, p };
+}
+function apFirstStep(g: Game, f: { d: Int32Array; p: Int32Array }, k: number): number[] | null {
+  const s = g.hero.y * MW + g.hero.x;
+  if (k === s || f.d[k] < 0) return null;
+  let c = k;
+  for (let n = 0; n < MW * MH && f.p[c] !== s; n++) { c = f.p[c]; if (c < 0) return null; }
+  return [c % MW - g.hero.x, ((c / MW) | 0) - g.hero.y];
+}
+// Nearest reachable tile among `ks` (stand on it).
+function apNearest(f: { d: Int32Array }, ks: number[], portalOk = false): number {
+  let best = -1, bd = 1e9;
+  for (const k of ks) if (f.d[k] >= 0 && f.d[k] < bd && !AP.blk.has(k) && (portalOk || !AP.ptl.has(k))) { bd = f.d[k]; best = k; } // blk = given up on as a goal this floor
+  return best;
+}
+// For a blocking object (chest, shrine...): the nearest reachable tile next to it.
+function apBesideOf(g: Game, f: { d: Int32Array }, x: number, y: number, w = 1, h = 1): number {
+  const ks: number[] = [];
+  for (let yy = y - 1; yy <= y + h; yy++) for (let xx = x - 1; xx <= x + w; xx++) {
+    const inX = xx >= x && xx < x + w, inY = yy >= y && yy < y + h;
+    if (inX && inY) continue;
+    if (!inX && !inY) continue; // 4-way neighbours only
+    if (inb(xx, yy)) ks.push(yy * MW + xx);
+  }
+  return apNearest(f, ks);
+}
+interface ApGoal { k: number; bump?: number[]; why: string; portal?: string }
+function apFrontier(g: Game, f: { d: Int32Array }): number {
+  let best = -1, bd = 1e9;
+  for (let k = 0; k < MW * MH; k++) {
+    const dk = f.d[k];
+    if (dk < 0 || dk >= bd || AP.blk.has(k) || AP.ptl.has(k)) continue; // never "explore" onto a portal tile
+    const x = k % MW, y = (k / MW) | 0;
+    let open = false;
+    for (let oy = -1; oy <= 1 && !open; oy++) for (let ox = -1; ox <= 1; ox++) { const nx = x + ox, ny = y + oy; if (inb(nx, ny) && !g.seen[ny * MW + nx]) { open = true; break; } }
+    if (open) { bd = dk; best = k; }
+  }
+  return best;
+}
+function apPortalKey(g: Game, p: PortalSpot): string { return g.depth + ":" + (p.kind ?? "") + ":" + p.x + "," + p.y; }
+function apPortalGoal(g: Game, f: { d: Int32Array }, p: PortalSpot, why: string): ApGoal | null {
+  const k = apNearest(f, portalCells(p).map((t) => t.y * MW + t.x), true);
+  return k >= 0 ? { k, why, portal: apPortalKey(g, p) } : null;
+}
+function apStairs(g: Game): number[] { const o: number[] = []; for (let k = 0; k < MW * MH; k++) if (g.map[k] === 2 && g.seen[k]) o.push(k); return o; }
+function apEnemyOk(g: Game, e: En): boolean { return e.hp > 0 && !AP.skipEn.has(e.id) && !!g.seen[e.y * MW + e.x]; }
+// The way off this map: camp portal on a cleared act floor, the proceed portal in camp, the exit portal of a side room, else stairs.
+function apExitGoal(g: Game, f: { d: Int32Array }): ApGoal | null {
+  const side = sideAreaOf(g);
+  if (g.area === "camp") return g.portal ? apPortalGoal(g, f, g.portal, "leave camp") : null;
+  if (side) return g.portal ? apPortalGoal(g, f, g.portal, "leave " + side) : null;
+  if (g.portal && g.portal.kind === "camp" && canEnterCamp(g)) { const pg = apPortalGoal(g, f, g.portal, "camp portal"); if (pg) return pg; }
+  const st = apNearest(f, apStairs(g));
+  if (st >= 0) return { k: st, why: "stairs" };
+  return null;
+}
+function apLootGoal(g: Game, f: { d: Int32Array }, far: boolean): ApGoal | null {
+  let best = -1, bd = 1e9;
+  for (const dr of g.drops) {
+    const k = dr.y * MW + dr.x;
+    if (AP.skipDrop.has(k) || f.d[k] < 0 || AP.ptl.has(k)) continue;
+    if (!far && f.d[k] > 6) continue;
+    if (f.d[k] < bd) { bd = f.d[k]; best = k; }
+  }
+  return best >= 0 ? { k: best, why: "loot" } : null;
+}
+// Exploration targets in priority order (nearest within each class).
+function apExploreGoal(g: Game, f: { d: Int32Array }): ApGoal | null {
+  const side = sideAreaOf(g);
+  // 1) enemies on known tiles (melee walks next to them; ranged stops once findTarget sees them)
+  let be: En | null = null, bed = 1e9, bk = -1;
+  for (const e of g.en) {
+    if (!apEnemyOk(g, e)) continue;
+    // hunt what is in sight close by, every boss on a known tile, and everything inside a side room; the rest is met while
+    // exploring (trickle spawns never end, so chasing every far foe would never let the map finish)
+    const boss = isBossFoe(e);
+    if (!boss && !side && !g.vis[e.y * MW + e.x]) continue;
+    const k = apBesideOf(g, f, e.x, e.y);
+    if (k < 0 || (!boss && !side && f.d[k] > 10)) continue;
+    if (f.d[k] < bed) { bed = f.d[k]; be = e; bk = k; }
+  }
+  if (be) {
+    if (AP.chaseId !== be.id) { AP.chaseId = be.id; AP.chaseT = 0; }
+    return { k: bk, bump: [be.x, be.y], why: "enemy" };
+  }
+  // 2) unopened chests, event chests, the shrine, the artifact
+  const objs: { x: number; y: number; w: number; h: number; why: string }[] = [];
+  for (const c of g.chests) if (!c.open) objs.push({ x: c.x, y: c.y, w: c.fit === 1 ? 2 : 1, h: c.fit === 1 ? 2 : 1, why: "chest" });
+  if (evcHere(g)) for (const c of evcList(g)) if (c.d === g.depth) objs.push({ x: c.x, y: c.y, w: 1, h: 1, why: "event chest" });
+  if (g.shrine && !g.shrine.used && !g.swarm && !side) objs.push({ x: g.shrine.x, y: g.shrine.y, w: g.shrine.f === 1 ? 2 : 1, h: g.shrine.f === 1 ? 2 : 1, why: "shrine" });
+  if (g.artCave && !g.artCave.taken && !side) objs.push({ x: g.artCave.cx, y: g.artCave.cy, w: 1, h: 1, why: "artifact" });
+  let bo: ApGoal | null = null, bod = 1e9;
+  for (const o of objs) {
+    if (AP.blk.has(o.y * MW + o.x)) continue;
+    const k = apBesideOf(g, f, o.x, o.y, o.w, o.h);
+    if (k < 0 || f.d[k] >= bod) continue;
+    bod = f.d[k];
+    // bump toward the object cell nearest to that neighbour tile
+    const nx = k % MW, ny = (k / MW) | 0;
+    const tx = Math.max(o.x, Math.min(o.x + o.w - 1, nx)), ty = Math.max(o.y, Math.min(o.y + o.h - 1, ny));
+    bo = { k, bump: [tx, ty], why: o.why };
+  }
+  if (bo) return bo;
+  // 3) loot anywhere on the map
+  const lg = apLootGoal(g, f, true);
+  if (lg) return lg;
+  // 4) unrevealed map
+  const fr = apFrontier(g, f);
+  if (fr >= 0) return { k: fr, why: "explore" };
+  // 5) portals not yet visited (dungeon floors only)
+  if (!side && g.area !== "camp") {
+    for (const p of allPortals(g)) {
+      const kind = p.kind ?? (p === g.portal ? portalKind(g) : "");
+      if (kind !== "vault" && kind !== "secret" && kind !== "goblin") continue;
+      if (AP.done.has(apPortalKey(g, p))) continue;
+      const pg = apPortalGoal(g, f, p, kind + " portal");
+      if (pg) return pg;
+    }
+  }
+  return null;
+}
+function apSpeedGoal(g: Game, f: { d: Int32Array }): ApGoal | null {
+  const side = sideAreaOf(g);
+  if (side === "arena" && arenaBossesLive(g) > 0) { // the exit is sealed until the challengers fall
+    for (const e of g.en) if (e.hp > 0 && isBossFoe(e)) { const k = apBesideOf(g, f, e.x, e.y); if (k >= 0) return { k, bump: [e.x, e.y], why: "arena boss" }; }
+  }
+  if (isActFloor(g.depth) && !side && g.area !== "camp" && !canEnterCamp(g)) { // act floor: the boss is the way on
+    const b = livingActBoss(g);
+    if (b && !AP.skipEn.has(b.id)) { const k = apBesideOf(g, f, b.x, b.y); if (k >= 0) return { k, bump: [b.x, b.y], why: "act boss" }; }
+  }
+  const ex = apExitGoal(g, f);
+  if (ex) return ex;
+  const fr = apFrontier(g, f);
+  if (fr >= 0) return { k: fr, why: "search stairs" };
+  return null;
+}
+function apStep(g: Game, dx: number, dy: number): void {
+  // any step onto a floor portal (planned or not) counts it as visited, so a cleared cave is never re-entered in a loop
+  const hp = sideAreaOf(g) === "" && g.area !== "camp" ? anyPortalAt(g, g.hero.x + dx, g.hero.y + dy) : null;
+  if (hp && !AP.done.has(apPortalKey(g, hp))) { AP.done.add(apPortalKey(g, hp)); AP.stats.portals++; }
+  try { act(g, dx, dy); } catch (err) { console.error("Endless Depths: autoplay step error (recovered)", err); }
+}
+// One autoplay decision. Called every frame from the game loop while the game is running and no direction is held.
+function apTick(g: Game, dt: number): void {
+  if (!AP.mode || g.mode !== "play" || g.paused || uiBlocked(g) || g.para) return;
+  const fk = apFloorKey(g);
+  if (fk !== AP.fk) {
+    const sameDepth = AP.fk.split(":")[1] === String(g.depth);
+    AP.fk = fk; AP.blk.clear(); AP.skipDrop.clear(); AP.tt.clear(); AP.curKey = ""; AP.stillT = 0; AP.goalK = -1; AP.goalT = 0; AP.lootT = 0; AP.lootN = -1; AP.chaseId = -1; AP.chaseT = 0;
+    if (!sameDepth) { AP.skipEn.clear(); AP.floorT = 0; AP.explored = false; }
+  }
+  AP.floorT += dt; AP.potT -= dt; AP.ultT -= dt;
+  if (AP.curKey) AP.tt.set(AP.curKey, (AP.tt.get(AP.curKey) ?? 0) + dt); // time spent on the current target (watchdog below)
+  const h = g.hero;
+  if (h.x === AP.lx && h.y === AP.ly) AP.stillT += dt; else { AP.stillT = 0; AP.lx = h.x; AP.ly = h.y; }
+  const st = calc(g.lvl, g.eq);
+  // potion when low
+  if (AP.potT <= 0 && g.potions > 0 && h.hp < st.maxHp * 0.35) { AP.potT = 1.2; usePotion(g); }
+  // ultimates / Paramount when ready and worth it
+  if (AP.ultT <= 0) {
+    let boss = false, near = 0;
+    for (const e of g.en) {
+      if (e.hp <= 0 || !g.vis[e.y * MW + e.x]) continue;
+      const md = Math.abs(e.x - h.x) + Math.abs(e.y - h.y);
+      if (isBossFoe(e) && md <= 8) boss = true;
+      if (e.awake && md <= 5) near++;
+    }
+    if (boss || near >= 3) {
+      AP.ultT = 0.5;
+      let cast = false;
+      if (boss && paraPieces(g) && Date.now() >= paraReadyAt(g)) cast = castParamount(g);
+      if (!cast) cast = castUlt(g);
+      if (cast) { g.notify && g.notify(); if (g.para) return; }
+    }
+  }
+  if (g.rt && (g.pcd ?? 0) > 1e-6) return;
+  const side = sideAreaOf(g);
+  const explore = AP.mode === 2;
+  // fight what is in reach (speedrun: only what is on us; exploration: everything in reach)
+  const tg = findTarget(g, st);
+  if (tg) {
+    const md = Math.abs(tg.x - h.x) + Math.abs(tg.y - h.y);
+    const fight = !AP.skipEn.has(tg.id) && (explore || isBossFoe(tg) || (tg.awake && md <= Math.max(1, st.reach)) || (side === "arena"));
+    if (fight && (isBossFoe(tg) || AP.chaseT < 40)) {
+      AP.state = "fight"; AP.stillT = 0;
+      if (tg.id === AP.chaseId) AP.chaseT += dt; else { AP.chaseId = tg.id; AP.chaseT = 0; }
+      autoTurn(g);
+      return;
+    }
+    if (fight) { AP.skipEn.add(tg.id); AP.chaseT = 0; } // 40 s on one (non-boss) foe: leave it
+  }
+  // events: stay and fight while a swarm runs (exploration), let the companion loot
+  if (explore && (g.swarm || (g.spSw && g.spSw.on && g.spSw.d === g.depth && !side))) { AP.state = g.swarm ? "shrine swarm" : "spider swarm"; AP.stillT = 0; return; }
+  const portalOk = new Set<number>();
+  for (const p of allPortals(g)) for (const c of portalCells(p)) portalOk.add(c.y * MW + c.x);
+  AP.ptl = portalOk;
+  const f = apField(g, portalOk);
+  let goal: ApGoal | null = null;
+  if (explore) AP.explored = apFrontier(g, f) < 0;
+  // loot: walk over drops a few steps away; anything farther that the companion is still collecting, wait for it
+  // (progress-timed: the wait ends once 1.5 s (speedrun) / 3 s (exploration) pass without a drop being picked up)
+  goal = apLootGoal(g, f, false);
+  if (!goal && g.eq.pet && petLootTarget(g)) {
+    const dropsN = g.drops.length;
+    if (dropsN !== AP.lootN) { AP.lootN = dropsN; AP.lootT = 0; }
+    AP.lootT += dt;
+    if (AP.lootT < (explore ? 3 : 1.5)) { AP.state = "wait loot"; AP.stillT = 0; return; }
+  } else if (!goal) { AP.lootN = -1; AP.lootT = 0; }
+  if (!goal) goal = explore ? apExploreGoal(g, f) : apSpeedGoal(g, f);
+  // exploration ends with the way down; a floor that runs far too long (spawns keep trickling in) moves on anyway
+  if (explore && (!goal || (AP.floorT > 420 && !side))) goal = apExitGoal(g, f) || goal;
+  if (!goal && explore) { const fr = apFrontier(g, f); if (fr >= 0) goal = { k: fr, why: "explore" }; }
+  if (goal && goal.why === "enemy") { AP.chaseT += dt; if (AP.chaseT > 30 && AP.chaseId >= 0) { AP.skipEn.add(AP.chaseId); AP.chaseT = 0; } }
+  const hk = h.y * MW + h.x;
+  if (goal && goal.portal && hk === goal.k) { AP.state = goal.why; AP.done.add(goal.portal); useStairsOrPortal(g); return; }
+  // standing on the stairs and done here: go down
+  if (goal && goal.why === "stairs" && hk === goal.k) { AP.state = "descend"; const d0 = g.depth; descend(g); if (g.depth !== d0) AP.stats.descents++; return; }
+  if (!goal) { AP.state = "idle"; apUnstick(g, dt, true); return; }
+  if (goal.k !== AP.goalK) { AP.goalK = goal.k; AP.goalT = 0; }
+  // watchdog: total time on one target this floor (survives flip-flopping between two targets); bosses never time out
+  {
+    const bossGoal = goal.why === "act boss" || goal.why === "arena boss" || (goal.why === "enemy" && goal.bump && (() => { const e = enemyAt(g, goal.bump[0], goal.bump[1]); return !!e && isBossFoe(e); })());
+    const key = goal.why === "enemy" ? "e" + AP.chaseId : goal.bump ? "b" + (goal.bump[1] * MW + goal.bump[0]) : "g" + goal.why + goal.k;
+    AP.curKey = bossGoal ? "" : key;
+    const lim = goal.why === "enemy" ? 20 : goal.why === "loot" ? 8 : goal.bump ? 10 : goal.portal ? 25 : goal.why === "stairs" ? 60 : 15;
+    if (!bossGoal && (AP.tt.get(key) ?? 0) > lim) {
+      if (goal.why === "enemy") AP.skipEn.add(AP.chaseId);
+      else if (goal.why === "loot") AP.skipDrop.add(goal.k);
+      else if (goal.bump) AP.blk.add(goal.bump[1] * MW + goal.bump[0]);
+      else AP.blk.add(goal.k);
+      AP.tt.delete(key); AP.curKey = ""; AP.stats.repaths++; AP.goalK = -1;
+      return;
+    }
+  }
+  AP.goalT += dt;
+  AP.state = goal.why;
+  // reached the tile next to a bump target: walk into it (attack / open / activate)
+  if (goal.bump && hk === goal.k) {
+    const bx = goal.bump[0] - h.x, by = goal.bump[1] - h.y;
+    if (Math.abs(bx) + Math.abs(by) === 1) {
+      const sw = g.swarm, ev = evcList(g).length;
+      apStep(g, bx, by);
+      if (goal.why === "event chest" && evcList(g).length < ev) AP.stats.events++;
+      if (goal.why === "shrine" && !sw && g.swarm) AP.stats.events++;
+      if (AP.goalT > 6) { AP.blk.add(goal.bump[1] * MW + goal.bump[0]); AP.stats.repaths++; AP.goalK = -1; } // it would not open: skip it
+      return;
+    }
+  }
+  // standing on a drop that will not come up (bags full): skip it
+  if (goal.why === "loot" && hk === goal.k) { AP.skipDrop.add(hk); return; }
+  const s = apFirstStep(g, f, goal.k);
+  if (!s) { AP.blk.add(goal.k); AP.stats.repaths++; return; }
+  apStep(g, s[0], s[1]);
+  apUnstick(g, dt, false);
+}
+// Stuck handling: blacklist the goal and repath; if that keeps failing, take a random free step.
+function apUnstick(g: Game, dt: number, idle: boolean): void {
+  if (AP.stillT < (idle ? 3 : 2)) return;
+  if (AP.goalK >= 0 && !idle) { AP.blk.add(AP.goalK); AP.goalK = -1; AP.stats.repaths++; }
+  const h = g.hero, dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => heroCanStep(g, h.x + dx, h.y + dy) && !portalAt(g, h.x + dx, h.y + dy));
+  if (dirs.length) { const d = dirs[Math.floor(Math.random() * dirs.length)]; AP.stats.fallbacks++; apStep(g, d[0], d[1]); }
+  AP.stillT = 0;
+  if (AP.blk.size > 40) AP.blk.clear(); // too many dead ends: start fresh
+}
+// Test hook (headless only reads/drives it; nothing here runs unless a test calls it).
+try {
+  (window as unknown as { __ED16_AP?: object }).__ED16_AP = {
+    ready: (): boolean => !!installTestGame,
+    set: (m: number): Record<string, unknown> => { apSet(LIVE, (m === 1 || m === 2 ? m : 0) as ApMode); return { ok: true, mode: AP.mode }; },
+    manual: (): Record<string, unknown> => { const g = LIVE; if (g) safeAct(g, 0, 0); return { ok: true, mode: AP.mode }; },
+    skipSave: (on: boolean): boolean => { GIB_SKIP_SAVE = !!on; return GIB_SKIP_SAVE; },
+    // a throwaway level-80 hero on a fresh floor; opts: shrine (force a shrine), vault (add a vault portal near the hero)
+    mk: (depth: number, nPris = 0, opts: { shrine?: boolean; vault?: boolean; secret?: boolean; goblin?: boolean } = {}): Record<string, unknown> => {
+      const prevS = SHRINE_FORCE;
+      SHRINE_FORCE = !!opts.shrine;
+      let g: Game;
+      try { g = bpGame(nPris, depth); g.potions = 30; genFloor(g); } finally { SHRINE_FORCE = prevS; }
+      g.spSw = null;
+      if (opts.vault && !(g.portal && g.portal.kind === "vault")) { g.portal = null; placeCavePortal(g, "vault", "portal", g.hero.x + 6, g.hero.y); }
+      if (opts.secret && !g.secret) placeCavePortal(g, "secret", "secret", g.hero.x, g.hero.y + 6);
+      if (opts.goblin && !g.gobPort) placeCavePortal(g, "goblin", "gobPort", g.hero.x - 6, g.hero.y);
+      if (!installTestGame) return { ok: false, error: "game not mounted yet" };
+      installTestGame(g);
+      AP.done.clear(); AP.fk = ""; for (const k of Object.keys(AP.stats)) (AP.stats as Record<string, number>)[k] = 0;
+      IP.camOk = false;
+      return { ok: true, depth: g.depth, mw: MW, mh: MH, shrine: !!g.shrine, portals: allPortals(g).map((p: PortalSpot) => p.kind ?? "") };
+    },
+    near: (r = 3): Record<string, unknown> => {
+      const g = LIVE; if (!g) return { ok: false };
+      const h = g.hero, rows: string[] = [];
+      for (let y = h.y - r; y <= h.y + r; y++) { let s = ""; for (let x = h.x - r; x <= h.x + r; x++) { if (!inb(x, y)) { s += " "; continue; } s += x === h.x && y === h.y ? "@" : enemyAt(g, x, y) ? "e" : chestAt(g, x, y) ? "c" : portalAt(g, x, y) ? "O" : String(g.map[y * MW + x]); } rows.push(s); }
+      const en = g.en.filter((e: En) => e.hp > 0 && Math.abs(e.x - h.x) + Math.abs(e.y - h.y) <= 6).map((e: En) => ({ id: e.id, x: e.x, y: e.y, hp: e.hp, mhp: e.mhp, aw: !!e.awake, cls: e.cls, vis: !!g.vis[e.y * MW + e.x], skip: AP.skipEn.has(e.id), n: e.name }));
+      const ch = g.chests.filter((c: Chest) => !c.open && Math.abs(c.x - h.x) + Math.abs(c.y - h.y) <= 6);
+      return { rows, en, ch, blk: [...AP.blk].map((k: number) => [k % MW, (k / MW) | 0]), goalK: [AP.goalK % MW, (AP.goalK / MW) | 0], goalT: AP.goalT, chaseId: AP.chaseId, chaseT: AP.chaseT, acd: g.acd, pcd: g.pcd };
+    },
+    state: (): Record<string, unknown> => {
+      apLoad();
+      const g = LIVE; if (!g) return { ok: false, mode: AP.mode };
+      const f = apField(g, null);
+      let unseenReach = 0;
+      { const r = reachFromHero(g); for (let k = 0; k < MW * MH; k++) if (r[k] && !g.seen[k]) unseenReach++; }
+      return {
+        ok: true, mode: AP.mode, state: AP.state, depth: g.depth, area: g.area ?? "dungeon", side: sideAreaOf(g), gmode: g.mode,
+        hero: [g.hero.x, g.hero.y], hp: g.hero.hp, frontier: apFrontier(g, f), unseenReach, explored: AP.explored,
+        shrine: g.shrine ? { used: !!g.shrine.used } : null, swarm: !!g.swarm, evc: evcHere(g) ? evcList(g).filter((c: EvChest) => c.d === g.depth).length : -1,
+        chestsLeft: g.chests.filter((c: Chest) => !c.open).length, drops: g.drops.length, enemies: g.en.filter((e: En) => e.hp > 0).length,
+        portals: allPortals(g).map((p: PortalSpot) => p.kind ?? ""), done: [...AP.done], stats: { ...AP.stats }, floorT: Math.round(AP.floorT),
+        stairsSeen: apStairs(g).length, pet: !!g.eq.pet, store: (() => { try { return localStorage.getItem(AP_KEY); } catch { return null; } })(),
+      };
+    },
+  };
+} catch { /* no window (node) */ }
 function safeAct(g: Game, dx: number, dy: number): void {
+  apManual(g); // manual input always takes over from autoplay
   try { act(g, dx, dy); } catch (err) { console.error("Endless Depths: act error (recovered, run kept)", err); try { msg(g, "A glitch was caught - your run is safe.", "#ff8080"); } catch { /* ignore */ } }
 }
 function act(g: Game, dx: number, dy: number): void {
@@ -23959,6 +24335,12 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh; m
 .dc-qw { z-index: 45; }
 .dc-lock.on { border-color: #6a5a3a; }
 .dc-wbrk { position: absolute; left: calc(var(--ed-cv-left, 0px) + 4px); top: calc(var(--ed-cv-top, 0px) + var(--ed-hud-css, 34px) + 36px); width: 28px; height: 28px; min-width: 28px; z-index: 25; padding: 0; border: 1px solid #3a3450; border-radius: 6px; background: rgba(12, 10, 18, 0.85); color: #c8c0b0; font-size: 13px; line-height: 1; cursor: pointer; touch-action: manipulation; opacity: 0.75; -webkit-tap-highlight-color: transparent; }
+.dc-auto { position: absolute; left: calc(var(--ed-cv-left, 0px) + 4px); top: calc(var(--ed-cv-top, 0px) + var(--ed-hud-css, 34px) + 68px); width: 34px; height: 30px; min-width: 34px; z-index: 25; padding: 0; border: 1px solid #3a3450; border-radius: 6px; background: rgba(12, 10, 18, 0.85); color: #c8c0b0; line-height: 1; cursor: pointer; touch-action: manipulation; opacity: 0.75; -webkit-tap-highlight-color: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.dc-auto-i { font-size: 11px; }
+.dc-auto-t { font-size: 7px; font-weight: 800; letter-spacing: 0.3px; }
+.dc-auto.on { opacity: 1; }
+.dc-auto.sp { border-color: #60c8ff; background: rgba(10, 40, 70, 0.92); color: #a8e4ff; box-shadow: 0 0 8px rgba(80, 180, 255, 0.6); }
+.dc-auto.ex { border-color: #70e090; background: rgba(12, 56, 26, 0.92); color: #b0ffc0; box-shadow: 0 0 8px rgba(100, 230, 140, 0.6); }
 .dc-wbrk.on { border-color: #e8c860; background: rgba(80, 60, 16, 0.92); color: #ffe080; box-shadow: 0 0 8px rgba(255, 200, 80, 0.55); opacity: 1; }
 .dc-io { z-index: 30; user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; touch-action: pan-y; }
 .dc-ta { display: block; width: 100%; box-sizing: border-box; min-height: 110px; font-size: 13px; font-family: ui-monospace, Menlo, monospace; word-break: break-all; background: #14101e; color: #f0ecff; border: 2px solid #6a5a9a; border-radius: 8px; padding: 8px; resize: vertical; user-select: text; -webkit-user-select: text; -webkit-touch-callout: default; touch-action: auto; pointer-events: auto; }
@@ -28327,7 +28709,7 @@ export default function App() {
     bump();
   };
   const potion = (): void => { if (startOrRestart()) return; const g = gRef.current; if (g) usePotion(g); };
-  const stairs = (): void => { if (startOrRestart()) return; const g = gRef.current; if (g) useStairsOrPortal(g); };
+  const stairs = (): void => { if (startOrRestart()) return; const g = gRef.current; if (g) { apManual(g); useStairsOrPortal(g); } };
   const toggleMute = (): void => { mutedRef.current = !mutedRef.current; const g = gRef.current; if (g) g.muted = mutedRef.current; setMuted(mutedRef.current); };
   // Save/Load lock (default locked, remembered in the save + on this device). Autosave keeps running either way.
   const toggleLock = (): void => {
@@ -29613,7 +29995,9 @@ export default function App() {
       if (g.mode === "play" && !paused && (g.eq.rh && g.eq.rh.kind === "beamsword" || g.eq.lh && g.eq.lh.kind === "beamsword")) sfx("bhum");
       musicTick();
       if (g.mode === "play") { petFollow(g, dt); petShotTick(g, dt); if (!g.vault && Math.random() < 0.3 + 0.5 * THDREAD) themeAmbient(g); }
+      if (hd && AP.mode) apManual(g); // holding a direction (pad, stick, keys, canvas) takes over from autoplay
       if (hd && g.mode === "play" && !paused && (g.rt ? (g.pcd ?? 0) <= 1e-6 : now - hd.last > 165 / MVMUL)) { hd.last = now; lastAuto = now; act(g, hd.dx, hd.dy); publishPad(true, hd.dx, hd.dy, true); }
+      if (!hd && g.mode === "play" && !paused && apMode()) { try { apTick(g, dt); } catch (err) { console.error("Endless Depths: autoplay error (recovered, run kept)", err); } }
       if (g.mode === "play" && !paused && calc(g.lvl, g.eq).range > 0) autoTurn(g);
       else if (!hd && g.mode === "play" && !paused && now - lastAuto > 330) { lastAuto = now; autoTurn(g); }
       syncMapSize(g);
@@ -30343,7 +30727,7 @@ export default function App() {
       const dd = keyDir(ev);
       const tok = keyTok(ev);
       const isUltDigit = kl >= "1" && kl <= "7";
-      const handled = !!dd || kl === " " || kl === "." || kl === "enter" || kl === "i" || kl === "b" || kl === "tab" || kl === ">" || kl === "m" || kl === "r" || kl === "n" || kl === "k" || kl === "0" || isUltDigit;
+      const handled = !!dd || kl === " " || kl === "." || kl === "enter" || kl === "i" || kl === "b" || kl === "tab" || kl === ">" || kl === "m" || kl === "r" || kl === "n" || kl === "k" || kl === "o" || kl === "0" || isUltDigit;
       if (!handled) return;
       ev.preventDefault();
       ensureAudio();
@@ -30359,12 +30743,13 @@ export default function App() {
       }
       else if (kl === " " || kl === ".") safeAct(g, 0, 0);
       else if (kl === "i" || kl === "b" || kl === "tab") api?.openInv();
-      else if (kl === ">" || kl === "enter") { try { useStairsOrPortal(g); } catch (err) { console.error("Endless Depths: input error (recovered, run kept)", err); } }
+      else if (kl === ">" || kl === "enter") { try { apManual(g); useStairsOrPortal(g); } catch (err) { console.error("Endless Depths: input error (recovered, run kept)", err); } }
       else if (kl === "r") { if (castUlt(g)) g.notify(); }
       else if (kl === "0") { if (castParamount(g)) g.notify(); }
       else if (isUltDigit) { const u = ultsOf(g.eq)[Number(kl) - 1]; if (u && castUlt(g, u.slot)) g.notify(); }
       else if (kl === "n") g.mmBig = !g.mmBig;
       else if (kl === "k") { if (g.mode === "play") toggleWallBreak(g); }
+      else if (kl === "o") { if (g.mode === "play") apCycle(g); }
       else if (kl === "m") { mutedRef.current = !mutedRef.current; g.muted = mutedRef.current; setMuted(mutedRef.current); }
     };
     cv.addEventListener("pointerdown", onDown, { passive: false });
@@ -30584,6 +30969,12 @@ export default function App() {
           )}
           {!inv && !ioOpen && !(g && (g.shopOpen || g.stashOpen || g.gambOpen)) && g && g.mode === "play" && (
             <button className={"dc-wbrk" + (g.wallBreak ? " on" : "")} onClick={() => { const gg = gRef.current; if (!gg) return; toggleWallBreak(gg); bump(); }} aria-label={g.wallBreak ? "Wall Breaker on - tap to turn off" : "Wall Breaker off - tap to turn on"} title={g.wallBreak ? "Wall Breaker on (K)" : "Wall Breaker off (K)"}>{"\u26CF"}</button>
+          )}
+          {!inv && !ioOpen && !(g && (g.shopOpen || g.stashOpen || g.gambOpen)) && g && g.mode === "play" && (
+            <button className={"dc-auto" + (apMode() === 1 ? " on sp" : apMode() === 2 ? " on ex" : "")} onClick={(ev) => { ev.stopPropagation(); const gg = gRef.current; if (!gg) return; apCycle(gg); bump(); }} aria-label={"Autoplay: " + AP_NAMES[apMode()] + " - tap to switch (Off, Speedrun, Exploration)"} title={"Autoplay: " + AP_NAMES[apMode()] + " (O) - tap: Off / Speedrun / Exploration"}>
+              <span className="dc-auto-i">{apMode() === 1 ? "\u23E9" : apMode() === 2 ? "\uD83E\uDDED" : "\u25B6"}</span>
+              <span className="dc-auto-t">{apMode() === 1 ? "SPEED" : apMode() === 2 ? "EXPLR" : "AUTO"}</span>
+            </button>
           )}
           <input ref={mikeFileRef} type="file" accept=".txt,text/plain,application/json,.json" style={{ display: "none" }} onChange={onMikeFile} />
           {(mikeBoot === "check" || (isMikeLocked() && (mikePinPhase === "setup" || mikePinPhase === "confirm" || mikePinPhase === "enter"))) && (
