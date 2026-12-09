@@ -14432,7 +14432,8 @@ function nkDrop(g: Game, i: number, x: number, y: number): void {
     g.flash = 0.6; g.flashC = "#ffffff"; g.shake = Math.max(g.shake, 6);
     NK_PE_BURSTS.push({ x: tx, y: ty, k: nkKey(g), t0: g.time });
     if (NK_PE_BURSTS.length > 4) NK_PE_BURSTS.shift();
-    g.sfx("nkChime", i);
+    if (apMode()) nkpeAutoStop(g); // 2026-12-08: dropped while autoplay is on: its own chime, autoplay stops, message stays until the player moves
+    else g.sfx("nkChime", i);
     return;
   }
   setBanner(g, "ETERNUM NECKLACE DROPPED!", d.n, d.c, 99, 4.5);
@@ -23678,6 +23679,7 @@ function apLoad(): void {
 function apMode(): ApMode { apLoad(); return AP.mode; }
 function apSet(g: Game | null, m: ApMode, why = ""): void {
   apLoad();
+  if (m !== 0 && NKPE.on && NKPE.g && (!g || g === NKPE.g)) { if (g) msg(g, "Prismatic Eternum found - move first, then turn Autoplay back on.", "#ffffff"); return; } // stays stopped until the player moves
   const prev = AP.mode;
   AP.mode = m;
   try { if (typeof localStorage !== "undefined") localStorage.setItem(AP_KEY, String(m)); } catch { /* storage full or blocked: the mode just isn't remembered */ }
@@ -23693,6 +23695,19 @@ function apSet(g: Game | null, m: ApMode, why = ""): void {
 function apCycle(g: Game | null): ApMode { const m = ((apMode() + 1) % 3) as ApMode; apSet(g, m); return m; }
 // Any manual movement / wait / stairs input hands control back to the player.
 function apManual(g: Game | null): void { if (AP.mode) apSet(g, 0, "manual"); }
+// ---- Prismatic Eternum found during autoplay (2026-12-08): stop autoplay, play its own chime, keep a message up until the player moves. ----
+// Only the DROP while an autoplay mode (Speedrun or Exploration) is on triggers it; manual play is unchanged. Movement input = a direction
+// (keys, on-screen stick / d-pad, canvas tap-and-hold); wait, stairs, bag and the AUTO button do not clear it.
+const NKPE = { on: false, g: null as Game | null, t0: 0 };
+function nkpeAutoStop(g: Game): void {
+  apSet(g, 0, "nkpe");
+  g.qd = undefined; // forget any step queued by autoplay so the hero does not walk on
+  NKPE.on = true; NKPE.g = g; NKPE.t0 = g.time;
+  g.sfx("nkPrisFound");
+  msg(g, "Autoplay stopped: the Prismatic Eternum dropped! Move to continue.", "#ffffff");
+  announce("Prismatic Eternum found. Autoplay stopped. Move to continue.");
+}
+function nkpeClear(g: Game | null): void { if (NKPE.on) { NKPE.on = false; NKPE.g = null; if (g) msg(g, "Back to normal play - follow the rainbow light to the Prismatic Eternum.", "#c8c0b0"); } }
 function apFloorKey(g: Game): string { return (g.area ?? "dungeon") + ":" + g.depth + ":" + sideAreaOf(g) + ":" + MW + "x" + MH; }
 function apHeroPass(g: Game, k: number, allowPortal: boolean): boolean {
   const x = k % MW, y = (k / MW) | 0;
@@ -24098,12 +24113,13 @@ try {
         portals: allPortals(g).map((p: PortalSpot) => p.kind ?? ""), done: [...AP.done], stats: { ...AP.stats }, floorT: Math.round(AP.floorT),
         stairsSeen: apStairs(g).length, pet: !!g.eq.pet,
         nkGround: g.nk ? g.nk.gd.filter((q: NkGround) => q.k === nkKey(g)).map((q: NkGround) => q.i) : [], nkOwn: g.nk ? g.nk.own.slice() : [],
-        dummyHurt: g.en.filter((e: En) => apDummy(e) && e.hp < e.mhp).length, dummies: g.en.filter((e: En) => apDummy(e)).length, store: (() => { try { return localStorage.getItem(AP_KEY); } catch { return null; } })(),
+        dummyHurt: g.en.filter((e: En) => apDummy(e) && e.hp < e.mhp).length, dummies: g.en.filter((e: En) => apDummy(e)).length, store: (() => { try { return localStorage.getItem(AP_KEY); } catch { return null; } })(), nkpe: NKPE.on,
       };
     },
   };
 } catch { /* no window (node) */ }
 function safeAct(g: Game, dx: number, dy: number): void {
+  if ((dx !== 0 || dy !== 0) && NKPE.on) nkpeClear(g); // a movement input dismisses the Prismatic Eternum message
   apManual(g); // manual input always takes over from autoplay
   try { act(g, dx, dy); } catch (err) { console.error("Endless Depths: act error (recovered, run kept)", err); try { msg(g, "A glitch was caught - your run is safe.", "#ff8080"); } catch { /* ignore */ } }
 }
@@ -29429,6 +29445,15 @@ export default function App() {
           tone(160, 160, 0.2, "sine", 0.02);
           break;
         }
+        case "nkPrisFound": { // Prismatic Eternum dropped during autoplay (2026-12-08): a deep struck bell, a slow three-step horn call, a held full chord and a high two-note ding-dong, repeated - nothing like the rapid nkChime run
+          for (const [m, vol, dur] of [[1, 0.1, 2.6], [2.76, 0.05, 1.8], [5.4, 0.03, 1.2], [8.93, 0.018, 0.8]] as [number, number, number][]) tone(196 * m, 196 * m, dur, "sine", vol, 0);
+          nz(0.25, 0.05, "bandpass", 2600, 900);
+          for (const [f, t0] of [[392, 0.45], [494, 0.85], [587, 1.25]] as [number, number][]) { tone(f, f, 0.5, "sawtooth", 0.035, t0); tone(f * 1.006, f, 0.5, "triangle", 0.04, t0); tone(f / 2, f / 2, 0.5, "sine", 0.05, t0); }
+          for (const f of [392, 494, 587, 784, 988]) { tone(f, f * 1.004, 1.5, "sawtooth", 0.022, 1.75); tone(f, f, 1.5, "triangle", 0.035, 1.75); }
+          tone(98, 98, 1.5, "sine", 0.08, 1.75);
+          for (let r = 0; r < 3; r++) { tone(1568, 1568, 0.22, "sine", 0.05, 3.3 + r * 0.7); tone(1175, 1175, 0.3, "sine", 0.05, 3.5 + r * 0.7); tone(3136, 3136, 0.22, "sine", 0.015, 3.3 + r * 0.7); }
+          break;
+        }
         case "nkChime": { // Eternum necklace: a rapid 11-note "da-da-da..." run used for nothing else
           if (v === 7) { // Prismatic Eternum: grand ~3 s fanfare - double-speed run over two octaves, a held shimmering chord, then rising sparkle pings
             const run = [523, 659, 784, 1047, 1319, 1568, 2093, 1568, 1319, 1568, 2093, 2637, 2093, 2637, 3136, 4186];
@@ -30066,6 +30091,8 @@ export default function App() {
       if (g.mode === "play" && !paused && (g.eq.rh && g.eq.rh.kind === "beamsword" || g.eq.lh && g.eq.lh.kind === "beamsword")) sfx("bhum");
       musicTick();
       if (g.mode === "play") { petFollow(g, dt); petShotTick(g, dt); if (!g.vault && Math.random() < 0.3 + 0.5 * THDREAD) themeAmbient(g); }
+      if (NKPE.on && (NKPE.g !== g || g.mode === "dead" || g.mode === "title")) { NKPE.on = false; NKPE.g = null; } // new run / death: drop the message
+      if (hd && NKPE.on) nkpeClear(g);
       if (hd && AP.mode) apManual(g); // holding a direction (pad, stick, keys, canvas) takes over from autoplay
       if (hd && g.mode === "play" && !paused && (g.rt ? (g.pcd ?? 0) <= 1e-6 : now - hd.last > 165 / MVMUL)) { hd.last = now; lastAuto = now; act(g, hd.dx, hd.dy); publishPad(true, hd.dx, hd.dy, true); }
       if (!hd && g.mode === "play" && !paused && apMode()) { try { apTick(g, dt); } catch (err) { console.error("Endless Depths: autoplay error (recovered, run kept)", err); } }
@@ -30683,6 +30710,20 @@ export default function App() {
         ctx.globalAlpha = 1;
       }
       drawArtCaveAlert(ctx, g, t);
+      if (NKPE.on && NKPE.g === g && g.mode === "play") { // Prismatic Eternum found during autoplay: stays up until the player moves
+        const pw = Math.min(VW - 16, 300), ph = 62, px = Math.round((VW - pw) / 2), py = HUD + Math.round(VIEWH * 0.28), h0 = t * 200;
+        ctx.globalAlpha = 0.94; ctx.fillStyle = "rgba(8,4,18,0.95)"; ctx.fillRect(px, py, pw, ph);
+        ctx.globalAlpha = 0.28;
+        for (let k = 0; k < 20; k++) { ctx.fillStyle = nkHue(h0 + k * 18, 55); ctx.fillRect(Math.floor(px + k * pw / 20), py, Math.ceil(pw / 20) + 1, ph); }
+        ctx.globalAlpha = 1;
+        for (let k = 0; k < 20; k++) { ctx.fillStyle = nkHue(h0 + 180 + k * 18, 62); const sx = Math.floor(px + k * pw / 20), sw = Math.ceil(pw / 20) + 1; ctx.fillRect(sx, py, sw, 3); ctx.fillRect(sx, py + ph - 3, sw, 3); }
+        ctx.fillStyle = nkHue(h0, 62); ctx.fillRect(px, py, 3, ph); ctx.fillStyle = nkHue(h0 + 180, 62); ctx.fillRect(px + pw - 3, py, 3, ph);
+        const pcx = px + pw / 2;
+        for (let k = 0; k < 4; k++) text("PRISMATIC ETERNUM FOUND!", pcx + [1, -1, 0, 0][k], py + 16 + [0, 0, 1, -1][k], nkHue(h0 + k * 90, 55), "center", 11);
+        text("PRISMATIC ETERNUM FOUND!", pcx, py + 16, "#ffffff", "center", 11);
+        text("Autoplay stopped", pcx, py + 33, nkHue(h0 + 120, 75), "center", 8);
+        if (Math.floor(g.time * 2) % 2 === 0) text("Move to continue", pcx, py + 49, "#ffffff", "center", 8);
+      }
       if (g.mode === "dead") {
         ctx.fillStyle = "rgba(20,0,0," + Math.min(0.75, g.deadT * 0.6).toFixed(2) + ")"; ctx.fillRect(0, 0, VW, VH);
         text("YOU DIED", VW / 2, 100, "#ff3030", "center", 22);
