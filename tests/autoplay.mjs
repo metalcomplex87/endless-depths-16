@@ -106,7 +106,7 @@ async function phaseSpeed(depth, tag) {
   const enteredCave = r.log.some((s) => s.side !== "" );
   const camp = r.log.some((s) => s.area === "camp");
   rec("Speedrun d" + depth + ": reaches the next depth" + (depth % 5 === 0 ? " (act boss -> camp portal -> proceed)" : "") + " in " + r.t + " s", r.s && r.s.depth > depth, { depth: r.s && r.s.depth, t: r.t, camp, stats: r.s && r.s.stats, mk });
-  if (depth % 5 !== 0) rec("Speedrun d" + depth + ": skips side portals (vault present, never entered)", !enteredCave, { portals: mk.portals });
+  if (depth % 5 !== 0) rec("Speedrun d" + depth + ": takes the loot cave on the way (2026-12-08: special portals are no longer skipped)", enteredCave, { portals: mk.portals });
   else rec("Speedrun d" + depth + ": went through camp after the act boss", camp, {});
   rec("no page errors (speedrun d" + depth + ")", errs.length === 0, errs.slice(0, 3));
   await A("set", 0);

@@ -14453,6 +14453,7 @@ function nkTake(g: Game, q: NkGround): void {
     return;
   }
   s.own[q.i] = 1; s.got = true;
+  if (AP.mode) AP.stats.necklaces++; // autoplay counts Eternum necklaces as loot (2026-12-08)
   const nOwn = s.own.slice(0, NK_REG).reduce((a: number, b: number) => a + b, 0);
   setBanner(g, "ETERNUM NECKLACE!", d.n + (q.i === NK_PE ? " - wear two at once" : " - " + nOwn + "/7 collected"), d.c, 99, 4.5);
   if (g.banner) g.banner.nk = q.i;
@@ -23667,7 +23668,7 @@ const AP = {
   mode: 0 as ApMode, loaded: false, fk: "", blk: new Set<number>(), done: new Set<string>(), skipEn: new Set<number>(), skipDrop: new Set<number>(),
   lx: -1, ly: -1, stillT: 0, goalK: -1, goalT: 0, lootT: 0, lootN: -1, floorT: 0, chaseId: -1, chaseT: 0, potT: 0, ultT: 0, explored: false,
   tt: new Map<string, number>(), curKey: "", ptl: new Set<number>(), // ptl: portal tiles of the current map (only ever a goal on purpose)
-  state: "", stats: { descents: 0, portals: 0, events: 0, repaths: 0, fallbacks: 0, cancels: 0 },
+  state: "", stats: { descents: 0, portals: 0, events: 0, repaths: 0, fallbacks: 0, cancels: 0, necklaces: 0, dummySkips: 0 },
 };
 function apLoad(): void {
   if (AP.loaded) return;
@@ -23765,7 +23766,9 @@ function apPortalGoal(g: Game, f: { d: Int32Array }, p: PortalSpot, why: string)
   return k >= 0 ? { k, why, portal: apPortalKey(g, p) } : null;
 }
 function apStairs(g: Game): number[] { const o: number[] = []; for (let k = 0; k < MW * MH; k++) if (g.map[k] === 2 && g.seen[k]) o.push(k); return o; }
-function apEnemyOk(g: Game, e: En): boolean { return e.hp > 0 && !AP.skipEn.has(e.id) && !!g.seen[e.y * MW + e.x]; }
+// Camp DPS-hall training dummies are never an autoplay target (2026-12-08: autoplay used to fight them forever in camp).
+function apDummy(e: En): boolean { return dpsDummyZone(e) > 0; }
+function apEnemyOk(g: Game, e: En): boolean { return e.hp > 0 && !apDummy(e) && !AP.skipEn.has(e.id) && !!g.seen[e.y * MW + e.x]; }
 // The way off this map: camp portal on a cleared act floor, the proceed portal in camp, the exit portal of a side room, else stairs.
 function apExitGoal(g: Game, f: { d: Int32Array }): ApGoal | null {
   const side = sideAreaOf(g);
@@ -23785,6 +23788,38 @@ function apLootGoal(g: Game, f: { d: Int32Array }, far: boolean): ApGoal | null 
     if (f.d[k] < bd) { bd = f.d[k]; best = k; }
   }
   return best >= 0 ? { k: best, why: "loot" } : null;
+}
+// Eternum necklaces on this floor (2026-12-08): the companion never picks them up, so both autoplay modes walk to every
+// one at any distance before anything else (they lie in g.nk.gd, not g.drops).
+function apNkGoal(g: Game, f: { d: Int32Array }): ApGoal | null {
+  const s = g.nk; if (!s || !s.gd.length) return null;
+  const key = nkKey(g);
+  let best = -1, bd = 1e9;
+  for (const q of s.gd) {
+    if (q.k !== key || !inb(q.x, q.y)) continue;
+    const k = q.y * MW + q.x;
+    if (AP.skipDrop.has(k) || f.d[k] < 0 || AP.ptl.has(k)) continue;
+    if (f.d[k] < bd) { bd = f.d[k]; best = k; }
+  }
+  if (best >= 0) return { k: best, why: "necklace" };
+  // standing on it: nkTick takes it this frame
+  for (const q of s.gd) if (q.k === key && q.x === g.hero.x && q.y === g.hero.y) return { k: q.y * MW + q.x, why: "necklace" };
+  return null;
+}
+// Special loot occurrences on a dungeon floor that have not been entered yet: loot caves, super loot caves, goblin portals,
+// super goblin portals and secret boss portals (nearest first).
+function apSpecialPortalGoal(g: Game, f: { d: Int32Array }): ApGoal | null {
+  if (sideAreaOf(g) || g.area === "camp") return null;
+  let best: ApGoal | null = null, bd = 1e9;
+  for (const p of allPortals(g)) {
+    const kind = p.kind ?? (p === g.portal ? portalKind(g) : "");
+    if (kind !== "vault" && kind !== "secret" && kind !== "goblin") continue;
+    if (AP.done.has(apPortalKey(g, p))) continue;
+    const label = kind === "vault" ? (p.sup ? "super loot cave" : "loot cave") : kind === "goblin" ? (p.sup ? "super goblin portal" : "goblin portal") : "secret boss portal";
+    const pg = apPortalGoal(g, f, p, label);
+    if (pg && f.d[pg.k] < bd) { bd = f.d[pg.k]; best = pg; }
+  }
+  return best;
 }
 // Exploration targets in priority order (nearest within each class).
 function apExploreGoal(g: Game, f: { d: Int32Array }): ApGoal | null {
@@ -23850,6 +23885,9 @@ function apSpeedGoal(g: Game, f: { d: Int32Array }): ApGoal | null {
     const b = livingActBoss(g);
     if (b && !AP.skipEn.has(b.id)) { const k = apBesideOf(g, f, b.x, b.y); if (k >= 0) return { k, bump: [b.x, b.y], why: "act boss" }; }
   }
+  // 2026-12-08: speedrun still takes every special loot occurrence on the floor before heading down
+  const sp = apSpecialPortalGoal(g, f);
+  if (sp) return sp;
   const ex = apExitGoal(g, f);
   if (ex) return ex;
   const fr = apFrontier(g, f);
@@ -23882,7 +23920,7 @@ function apTick(g: Game, dt: number): void {
   if (AP.ultT <= 0) {
     let boss = false, near = 0;
     for (const e of g.en) {
-      if (e.hp <= 0 || !g.vis[e.y * MW + e.x]) continue;
+      if (e.hp <= 0 || !g.vis[e.y * MW + e.x] || apDummy(e)) continue;
       const md = Math.abs(e.x - h.x) + Math.abs(e.y - h.y);
       if (isBossFoe(e) && md <= 8) boss = true;
       if (e.awake && md <= 5) near++;
@@ -23898,11 +23936,15 @@ function apTick(g: Game, dt: number): void {
   if (g.rt && (g.pcd ?? 0) > 1e-6) return;
   const side = sideAreaOf(g);
   const explore = AP.mode === 2;
-  // fight what is in reach (speedrun: only what is on us; exploration: everything in reach)
-  const tg = findTarget(g, st);
+  // speedrun clears a side cave it chose to enter (loot / goblins / secret boss) exactly like exploration, then leaves
+  const clear = explore || side !== "";
+  // fight what is in reach (speedrun: only what is on us; exploration: everything in reach); never the camp DPS dummies
+  const tg0 = findTarget(g, st);
+  const tg = tg0 && apDummy(tg0) ? null : tg0;
+  if (tg0 && !tg) AP.stats.dummySkips++;
   if (tg) {
     const md = Math.abs(tg.x - h.x) + Math.abs(tg.y - h.y);
-    const fight = !AP.skipEn.has(tg.id) && (explore || isBossFoe(tg) || (tg.awake && md <= Math.max(1, st.reach)) || (side === "arena"));
+    const fight = !AP.skipEn.has(tg.id) && (clear || isBossFoe(tg) || (tg.awake && md <= Math.max(1, st.reach)) || (side === "arena"));
     if (fight && (isBossFoe(tg) || AP.chaseT < 40)) {
       AP.state = "fight"; AP.stillT = 0;
       if (tg.id === AP.chaseId) AP.chaseT += dt; else { AP.chaseId = tg.id; AP.chaseT = 0; }
@@ -23921,16 +23963,18 @@ function apTick(g: Game, dt: number): void {
   if (explore) AP.explored = apFrontier(g, f) < 0;
   // loot: walk over drops a few steps away; anything farther that the companion is still collecting, wait for it
   // (progress-timed: the wait ends once 1.5 s (speedrun) / 3 s (exploration) pass without a drop being picked up)
-  goal = apLootGoal(g, f, false);
+  goal = apNkGoal(g, f) || apLootGoal(g, f, false);
   if (!goal && g.eq.pet && petLootTarget(g)) {
     const dropsN = g.drops.length;
     if (dropsN !== AP.lootN) { AP.lootN = dropsN; AP.lootT = 0; }
     AP.lootT += dt;
-    if (AP.lootT < (explore ? 3 : 1.5)) { AP.state = "wait loot"; AP.stillT = 0; return; }
+    if (AP.lootT < (clear ? 3 : 1.5)) { AP.state = "wait loot"; AP.stillT = 0; return; }
   } else if (!goal) { AP.lootN = -1; AP.lootT = 0; }
-  if (!goal) goal = explore ? apExploreGoal(g, f) : apSpeedGoal(g, f);
+  // camp (both modes, 2026-12-08): nothing to clear there - straight to the NEXT portal for the next five depths
+  if (!goal && g.area === "camp") goal = apExitGoal(g, f);
+  if (!goal) goal = explore ? apExploreGoal(g, f) : side && !(side === "arena" && arenaBossesLive(g) > 0) ? apExploreGoal(g, f) : apSpeedGoal(g, f);
   // exploration ends with the way down; a floor that runs far too long (spawns keep trickling in) moves on anyway
-  if (explore && (!goal || (AP.floorT > 420 && !side))) goal = apExitGoal(g, f) || goal;
+  if (clear && (!goal || (AP.floorT > 420 && !side))) goal = apExitGoal(g, f) || goal;
   if (!goal && explore) { const fr = apFrontier(g, f); if (fr >= 0) goal = { k: fr, why: "explore" }; }
   if (goal && goal.why === "enemy") { AP.chaseT += dt; if (AP.chaseT > 30 && AP.chaseId >= 0) { AP.skipEn.add(AP.chaseId); AP.chaseT = 0; } }
   const hk = h.y * MW + h.x;
@@ -23944,10 +23988,10 @@ function apTick(g: Game, dt: number): void {
     const bossGoal = goal.why === "act boss" || goal.why === "arena boss" || (goal.why === "enemy" && goal.bump && (() => { const e = enemyAt(g, goal.bump[0], goal.bump[1]); return !!e && isBossFoe(e); })());
     const key = goal.why === "enemy" ? "e" + AP.chaseId : goal.bump ? "b" + (goal.bump[1] * MW + goal.bump[0]) : "g" + goal.why + goal.k;
     AP.curKey = bossGoal ? "" : key;
-    const lim = goal.why === "enemy" ? 20 : goal.why === "loot" ? 8 : goal.bump ? 10 : goal.portal ? 25 : goal.why === "stairs" ? 60 : 15;
+    const lim = goal.why === "enemy" ? 20 : goal.why === "necklace" ? 40 : goal.why === "loot" ? 8 : goal.bump ? 10 : goal.portal ? 60 : goal.why === "stairs" ? 60 : 15;
     if (!bossGoal && (AP.tt.get(key) ?? 0) > lim) {
       if (goal.why === "enemy") AP.skipEn.add(AP.chaseId);
-      else if (goal.why === "loot") AP.skipDrop.add(goal.k);
+      else if (goal.why === "loot" || goal.why === "necklace") AP.skipDrop.add(goal.k);
       else if (goal.bump) AP.blk.add(goal.bump[1] * MW + goal.bump[0]);
       else AP.blk.add(goal.k);
       AP.tt.delete(key); AP.curKey = ""; AP.stats.repaths++; AP.goalK = -1;
@@ -23970,6 +24014,7 @@ function apTick(g: Game, dt: number): void {
   }
   // standing on a drop that will not come up (bags full): skip it
   if (goal.why === "loot" && hk === goal.k) { AP.skipDrop.add(hk); return; }
+  if (goal.why === "necklace" && hk === goal.k) { AP.state = "necklace"; AP.stillT = 0; if (AP.goalT > 2) AP.skipDrop.add(hk); return; } // nkTick picks it up
   const s = apFirstStep(g, f, goal.k);
   if (!s) { AP.blk.add(goal.k); AP.stats.repaths++; return; }
   apStep(g, s[0], s[1]);
@@ -23992,12 +24037,15 @@ try {
     manual: (): Record<string, unknown> => { const g = LIVE; if (g) safeAct(g, 0, 0); return { ok: true, mode: AP.mode }; },
     skipSave: (on: boolean): boolean => { GIB_SKIP_SAVE = !!on; return GIB_SKIP_SAVE; },
     // a throwaway level-80 hero on a fresh floor; opts: shrine (force a shrine), vault (add a vault portal near the hero)
-    mk: (depth: number, nPris = 0, opts: { shrine?: boolean; vault?: boolean; secret?: boolean; goblin?: boolean } = {}): Record<string, unknown> => {
+    mk: (depth: number, nPris = 0, opts: { shrine?: boolean; vault?: boolean; secret?: boolean; goblin?: boolean; svault?: boolean; sgoblin?: boolean; bare?: boolean } = {}): Record<string, unknown> => {
       const prevS = SHRINE_FORCE;
       SHRINE_FORCE = !!opts.shrine;
       let g: Game;
       try { g = bpGame(nPris, depth); g.potions = 30; genFloor(g); } finally { SHRINE_FORCE = prevS; }
       g.spSw = null;
+      if (opts.bare || opts.svault || opts.sgoblin) { if (g.portal && g.portal.kind !== "camp") g.portal = null; g.secret = null; g.gobPort = null; g.xps = []; }
+      if (opts.svault) placeCavePortal(g, "vault", "portal", g.hero.x + 9, g.hero.y, true);
+      if (opts.sgoblin) placeCavePortal(g, "goblin", "gobPort", g.hero.x - 9, g.hero.y, true);
       if (opts.vault && !(g.portal && g.portal.kind === "vault")) { g.portal = null; placeCavePortal(g, "vault", "portal", g.hero.x + 6, g.hero.y); }
       if (opts.secret && !g.secret) placeCavePortal(g, "secret", "secret", g.hero.x, g.hero.y + 6);
       if (opts.goblin && !g.gobPort) placeCavePortal(g, "goblin", "gobPort", g.hero.x - 6, g.hero.y);
@@ -24005,7 +24053,28 @@ try {
       installTestGame(g);
       AP.done.clear(); AP.fk = ""; for (const k of Object.keys(AP.stats)) (AP.stats as Record<string, number>)[k] = 0;
       IP.camOk = false;
-      return { ok: true, depth: g.depth, mw: MW, mh: MH, shrine: !!g.shrine, portals: allPortals(g).map((p: PortalSpot) => p.kind ?? "") };
+      return { ok: true, depth: g.depth, mw: MW, mh: MH, shrine: !!g.shrine, portals: allPortals(g).map((p: PortalSpot) => p.kind ?? ""), sup: allPortals(g).map((p: PortalSpot) => (p.kind ?? "") + (p.sup ? "+" : "")) };
+    },
+    // 2026-12-08: drop Eternum necklaces (indexes) on reachable plain floor tiles at least minD steps from the hero (real nkDrop path)
+    nkScatter: (idx: number[], minD = 8): Record<string, unknown> => {
+      const g = LIVE; if (!g) return { ok: false };
+      const f = apField(g, null), cand: number[] = [];
+      for (let k = 0; k < MW * MH; k++) { const x = k % MW, y = (k / MW) | 0; if (f.d[k] >= minD && g.map[k] === 1 && !anyPortalAt(g, x, y) && !chestAt(g, x, y) && !enemyAt(g, x, y)) cand.push(k); }
+      const out: number[][] = [];
+      for (let n = 0; n < idx.length && cand.length; n++) { const k = cand.splice(Math.floor(Math.random() * cand.length), 1)[0]; nkDrop(g, idx[n], k % MW, (k / MW) | 0); out.push([idx[n], k % MW, (k / MW) | 0, f.d[k]]); }
+      return { ok: true, placed: out, ground: g.nk ? g.nk.gd.map((q: NkGround) => [q.i, q.x, q.y, q.k]) : [] };
+    },
+    // 2026-12-08: clear the act boss of this act floor, walk through its camp portal into camp, optionally stand in a DPS dummy room
+    toCamp: (dps = true): Record<string, unknown> => {
+      const g = LIVE; if (!g) return { ok: false };
+      const b = livingActBoss(g); if (b) { b.hp = 0; g.en = g.en.filter((e: En) => e !== b); }
+      g.actCleared = Math.max(g.actCleared ?? 0, g.depth); g.actCampAt = g.depth;
+      openCampPortal(g); enterCamp(g);
+      if (g.area !== "camp") return { ok: false, area: g.area };
+      const dm = g.en.filter((e: En) => apDummy(e) && e.hp > 0);
+      if (dps && dm.length) { const d0 = dm.find((e: En) => dpsDummyZone(e) === 3) || dm[0]; for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0], [0, 2], [2, 0]]) if (heroCanStep(g, d0.x + dx, d0.y + dy)) { g.hero.x = d0.x + dx; g.hero.y = d0.y + dy; g.hero.ax = g.hero.x; g.hero.ay = g.hero.y; break; } computeVis(g); }
+      AP.fk = "";
+      return { ok: true, area: g.area, depth: g.depth, dummies: dm.length, hero: [g.hero.x, g.hero.y], portal: portalKind(g) };
     },
     near: (r = 3): Record<string, unknown> => {
       const g = LIVE; if (!g) return { ok: false };
@@ -24027,7 +24096,9 @@ try {
         shrine: g.shrine ? { used: !!g.shrine.used } : null, swarm: !!g.swarm, evc: evcHere(g) ? evcList(g).filter((c: EvChest) => c.d === g.depth).length : -1,
         chestsLeft: g.chests.filter((c: Chest) => !c.open).length, drops: g.drops.length, enemies: g.en.filter((e: En) => e.hp > 0).length,
         portals: allPortals(g).map((p: PortalSpot) => p.kind ?? ""), done: [...AP.done], stats: { ...AP.stats }, floorT: Math.round(AP.floorT),
-        stairsSeen: apStairs(g).length, pet: !!g.eq.pet, store: (() => { try { return localStorage.getItem(AP_KEY); } catch { return null; } })(),
+        stairsSeen: apStairs(g).length, pet: !!g.eq.pet,
+        nkGround: g.nk ? g.nk.gd.filter((q: NkGround) => q.k === nkKey(g)).map((q: NkGround) => q.i) : [], nkOwn: g.nk ? g.nk.own.slice() : [],
+        dummyHurt: g.en.filter((e: En) => apDummy(e) && e.hp < e.mhp).length, dummies: g.en.filter((e: En) => apDummy(e)).length, store: (() => { try { return localStorage.getItem(AP_KEY); } catch { return null; } })(),
       };
     },
   };

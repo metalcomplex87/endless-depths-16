@@ -26,7 +26,7 @@
   "Blizzard Tempest",
   "Tesla Cataclysm",
   "Infernal Lances",
-  "Event Horizon Reaping",
+  "Eternal Reapers",
   "Umbral Judgement",
   "Angelic Crossfire",
   "Phoenix Maelstrom",
@@ -55,7 +55,7 @@
   [
    0,
    "Seraphic Starfall",
-   17
+   50
   ],
   [
    1,
@@ -115,7 +115,7 @@
   [
    12,
    "Singularity Collapse",
-   33
+   17
   ],
   [
    13,
@@ -170,7 +170,7 @@
   [
    23,
    "Blizzard Tempest",
-   17
+   33
   ],
   [
    24,
@@ -184,7 +184,7 @@
   ],
   [
    26,
-   "Event Horizon Reaping",
+   "Eternal Reapers",
    17
   ],
   [
@@ -205,7 +205,7 @@
   [
    30,
    "Permafrost Starfall",
-   100
+   17
   ],
   [
    31,
@@ -230,7 +230,7 @@
   [
    35,
    "Radiant Lances",
-   133
+   17
   ],
   [
    36,
