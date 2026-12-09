@@ -11521,7 +11521,7 @@ function offerMikeBackupFile(code: string, name: string): void {
     if (typeof nav.canShare === "function" && typeof nav.share === "function") {
       try {
         if (nav.canShare({ files: [file] })) {
-          void nav.share({ files: [file], title: name, text: "Endless Depths 16 — Mike's save" }).catch(() => downloadTextFile(name, code));
+          void nav.share({ files: [file], title: name, text: "Endless Depths — Mike's save" }).catch(() => downloadTextFile(name, code));
           return;
         }
       } catch { /* fall through to download */ }
@@ -11624,7 +11624,7 @@ function installMikeManifest(token: string): void {
   if (!token || token.length < 24 || typeof document === "undefined") return;
   try {
     const man = {
-      name: "Endless Depths 16",
+      name: "Endless Depths",
       short_name: "Endless Depths",
       description: "Dive deeper, slay monsters, and save your run.",
       start_url: "./?k=" + encodeURIComponent(token),
@@ -28567,7 +28567,7 @@ export default function App() {
     const g = gRef.current;
     if (g && g.mode === "play" && profPersists(activeProf) && activeProf !== MIKE_PROF) { try { saveGame(g, true); } catch { /* keep the other profile safe */ } }
     const n = restoreMikeFromText(t, gRef.current);
-    if (!n) { setMikeRestNote("That is not a valid Endless Depths 16 save. Nothing was changed."); bump(); return; }
+    if (!n) { setMikeRestNote("That is not a valid Endless Depths save. Nothing was changed."); bump(); return; }
     n.mode = "play"; n.notify = bump;
     if (g && g.sfx) n.sfx = g.sfx;
     mutedRef.current = n.muted; setMuted(n.muted);
@@ -31015,7 +31015,7 @@ export default function App() {
       {showOwnerGate ? (
         <div className="dc-ownergate" data-ed16-owner-gate="1" role="dialog" aria-modal="true" aria-label="Owner passcode">
           <div className="dc-ownergate-card">
-            <h1>Endless Depths 16</h1>
+            <h1>Endless Depths</h1>
             <div className="dc-sm" style={{ textAlign: "center" }}>Enter the owner passcode to continue.</div>
             <input type="password" inputMode="numeric" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={ownerCodeTxt} disabled={ownerBusy || ownerUntil > ownerNow} onChange={(e) => { setOwnerCodeTxt(e.target.value); setOwnerNote(""); }} onKeyDown={(e) => { if (e.key === "Enter") submitOwnerGate(); }} aria-label="Owner passcode" />
             <button className="dc-b go" style={{ ...btn, width: "100%", minHeight: 44 }} disabled={ownerBusy || !ownerCodeTxt || ownerUntil > ownerNow} onClick={submitOwnerGate}>{ownerUntil > ownerNow ? ("Wait " + Math.max(1, Math.ceil((ownerUntil - ownerNow) / 1000)) + "s") : (ownerBusy ? "Checking…" : "Unlock")}</button>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuild Endless Depths 16, deploy if a host is authenticated, curl-verify,
+# Rebuild Endless Depths, deploy if a host is authenticated, curl-verify,
 # then run the save smoke test (including "saves survive a trivial redeploy").
 # Usage:
 #   ./deploy.sh            build, publish if possible, curl-verify, smoke
@@ -120,7 +120,7 @@ wait_for_pages() {
     if [ "$code" != "200" ]; then
       code="$(fetch_url /tmp/ed16-pages.html "$url" || true)"
     fi
-    if [ "$code" = "200" ] && grep -q "Endless Depths 16" /tmp/ed16-pages.html 2>/dev/null; then
+    if [ "$code" = "200" ] && grep -q "Endless Depths" /tmp/ed16-pages.html 2>/dev/null; then
       if [ -n "$want" ] && grep -q "name=\"ed16-build\" content=\"${want}\"" /tmp/ed16-pages.html; then
         js_code="$(curl -sS -o /tmp/ed16-pages.js -w "%{http_code}" --max-redirs 0 -H "Cache-Control: no-cache" "${url}game.js?v=${want}" || true)"
         if [ "$js_code" = "200" ] && grep -q "$want" /tmp/ed16-pages.js; then
@@ -166,19 +166,19 @@ try_public_deploy() {
   if [ ! -d "$ROOT/.git" ]; then
     git init -b main
     git config user.email "ed16-deploy@localhost"
-    git config user.name "Endless Depths 16 deploy"
+    git config user.name "Endless Depths deploy"
   fi
 
   git add -A
   if git diff --cached --quiet && git rev-parse --verify HEAD >/dev/null 2>&1; then
     log "No git changes to commit."
   else
-    git commit -m "Deploy Endless Depths 16 ${ED16_BUILD_ID:-update}"
+    git commit -m "Deploy Endless Depths ${ED16_BUILD_ID:-update}"
   fi
 
   if ! git remote get-url origin >/dev/null 2>&1; then
     if ! gh repo view "${user}/${repo}" >/dev/null 2>&1; then
-      gh repo create "${repo}" --public --source "$ROOT" --remote origin --description "Endless Depths 16 standalone" --push
+      gh repo create "${repo}" --public --source "$ROOT" --remote origin --description "Endless Depths standalone" --push
     else
       git remote add origin "https://github.com/${user}/${repo}.git"
       git push -u origin HEAD:main
@@ -203,7 +203,7 @@ curl_verify() {
     log "FAIL curl-verify: HTTP ${code} for ${url}"
     return 1
   fi
-  if ! grep -q "Endless Depths 16" "$tmp" || ! grep -q "game.js" "$tmp"; then
+  if ! grep -q "Endless Depths" "$tmp" || ! grep -q "game.js" "$tmp"; then
     log "FAIL curl-verify: response was not the game HTML"
     return 1
   fi

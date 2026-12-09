@@ -1,4 +1,4 @@
-# Endless Depths 16 (standalone)
+# Endless Depths (standalone)
 
 This folder is the **source of truth** for the game. Edit files under `src/`, not the Cursor canvas. Built files (`index.html`, `game.js`, icons, `manifest.json`, `sw.js`) live in this same folder so the site can be hosted as a plain static website.
 

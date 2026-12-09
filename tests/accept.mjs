@@ -600,7 +600,7 @@ async function checkManifest() {
     }
     record("manifest HTTP 200", res.status === 200, String(res.status));
     record("manifest name / short_name / display standalone / theme",
-      j.name === "Endless Depths 16" && j.short_name === "Endless Depths" && j.display === "standalone" && !!j.theme_color,
+      j.name === "Endless Depths" && j.short_name === "Endless Depths" && j.display === "standalone" && !!j.theme_color,
       JSON.stringify({ name: j.name, short_name: j.short_name, display: j.display, theme_color: j.theme_color }));
     const icons = Array.isArray(j.icons) ? j.icons : [];
     record("manifest has 192 and 512 icons",
@@ -639,7 +639,7 @@ async function checkCurlPublic() {
       }
     }
     const body = fs.existsSync("/tmp/ed16-accept-curl.html") ? fs.readFileSync("/tmp/ed16-accept-curl.html", "utf8") : "";
-    const htmlOk = body.includes("Endless Depths 16") && body.includes("game.js");
+    const htmlOk = body.includes("Endless Depths") && body.includes("game.js");
     record("curl public URL is 200 with game HTML and no unexpected redirect",
       code === "200" && htmlOk,
       "HTTP " + code + (loc ? " via " + loc : "") + " html=" + htmlOk);

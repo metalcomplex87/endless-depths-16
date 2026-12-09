@@ -1,4 +1,4 @@
-# Endless Depths 16 — Design Notes
+# Endless Depths — Design Notes
 
 ## Prismatic Ultimate Attacks (design note, 2026-11-17, from Metal Complex — IMPLEMENTED 2026-11-17)
 
